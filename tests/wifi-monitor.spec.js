@@ -35,14 +35,14 @@ async function setup(page, options = {}) {
         add(
           name,
           device,
-          `switch.${name}_guest_control`,
+          `switch.${name}_gastwifi_test`,
           `${mac}_wifi_guest_switch`,
           "off",
         );
         add(
           name,
           device,
-          `switch.${name}_iot_control`,
+          `switch.${name}_iot_wifi_test`,
           `${mac}_wifi_iot_switch`,
           "on",
         );
@@ -131,8 +131,7 @@ async function setup(page, options = {}) {
             domain: "tplink_deco",
             documentation:
               options.documentation ?? "https://github.com/dkwolf1/ha-deco",
-            version:
-              options.version === undefined ? "4.2.0-beta.2" : options.version,
+            version: options.version === undefined ? "4.2.0" : options.version,
           };
         },
       },
@@ -194,8 +193,8 @@ test("switches guest and IoT networks only on the selected mesh and follows repo
   await setup(page, options);
   await expect(card(page).getByRole("switch")).toHaveCount(0);
   await setup(page, { ...options, select: "mesh_b" });
-  const guest = card(page).getByRole("switch", { name: "Guest network" });
-  const iot = card(page).getByRole("switch", { name: "IoT network" });
+  const guest = card(page).getByRole("switch", { name: "Guest Wi-Fi" });
+  const iot = card(page).getByRole("switch", { name: "IoT Wi-Fi 2.4 GHz" });
   await expect(guest).not.toBeChecked();
   await expect(iot).toBeChecked();
   await guest.press("Enter");
@@ -207,13 +206,13 @@ test("switches guest and IoT networks only on the selected mesh and follows repo
       domain: "switch",
       service: "turn_on",
       data: {},
-      target: { entity_id: "switch.mesh_b_guest_control" },
+      target: { entity_id: "switch.mesh_b_gastwifi_test" },
     },
   ]);
   await page.evaluate(() => globalThis.wifiFixture.finish());
   await expect(guest).toHaveAttribute("aria-busy", "false");
   await expect(guest).not.toBeChecked();
-  await update(page, "switch.mesh_b_guest_control", "on");
+  await update(page, "switch.mesh_b_gastwifi_test", "on");
   await expect(guest).toBeChecked();
   await iot.click();
   await expect(iot).toHaveAttribute("aria-busy", "true");
@@ -221,11 +220,14 @@ test("switches guest and IoT networks only on the selected mesh and follows repo
     domain: "switch",
     service: "turn_off",
     data: {},
-    target: { entity_id: "switch.mesh_b_iot_control" },
+    target: { entity_id: "switch.mesh_b_iot_wifi_test" },
   });
   await page.evaluate(() => globalThis.wifiFixture.finish());
-  await update(page, "switch.mesh_b_iot_control", "unavailable");
+  await update(page, "switch.mesh_b_iot_wifi_test", "unavailable");
   await expect(iot).toHaveCount(0);
+  await expect(
+    card(page).getByText("IoT network", { exact: true }),
+  ).toBeVisible();
 });
 
 test("keeps Wi-Fi network controls read-only for non-admins and reports switch errors", async ({
@@ -234,7 +236,7 @@ test("keeps Wi-Fi network controls read-only for non-admins and reports switch e
   await setup(page, { networkSwitches: true, admin: false });
   await expect(card(page).getByRole("switch")).toHaveCount(0);
   await setup(page, { networkSwitches: true, failure: true });
-  const guest = card(page).getByRole("switch", { name: "Guest network" });
+  const guest = card(page).getByRole("switch", { name: "Guest Wi-Fi" });
   await guest.click();
   await expect(card(page).getByRole("alert")).toContainText("Fixture failure");
   await expect(guest).not.toBeChecked();
@@ -289,10 +291,10 @@ test("checks the version for standalone Wi-Fi switches and localizes their label
   await setup(page, { legacy: true, networkSwitches: true });
   const mesh = card(page);
   for (const [language, guest, iot] of [
-    ["en", "Guest network", "IoT network"],
-    ["nl", "Gastnetwerk", "IoT-netwerk"],
-    ["de", "Gastnetz", "IoT-Netz"],
-    ["fr", "Réseau invité", "Réseau IoT"],
+    ["en", "Guest Wi-Fi", "IoT Wi-Fi 2.4 GHz"],
+    ["nl", "Gastwifi", "IoT-wifi 2,4 GHz"],
+    ["de", "Gast-WLAN", "IoT-WLAN 2,4 GHz"],
+    ["fr", "Wi-Fi invité", "Wi-Fi IoT 2,4 GHz"],
   ]) {
     await mesh.evaluate((element, language) => {
       const { hass } = globalThis.wifiFixture;
@@ -305,6 +307,39 @@ test("checks the version for standalone Wi-Fi switches and localizes their label
   expect(
     await page.evaluate(() => globalThis.wifiFixture.manifestRequests),
   ).toHaveLength(1);
+});
+
+test("handles missing and unavailable optional Wi-Fi entities on the stable integration", async ({
+  page,
+}) => {
+  await setup(page, { networkSwitches: true });
+  const mesh = card(page);
+  await update(page, "button.mesh_a_two", "unavailable");
+  await update(page, "sensor.mesh_a_result", "optimizable");
+  const opener = mesh.getByRole("button", {
+    name: "Wi-Fi scan and optimization",
+  });
+  await opener.click();
+  await expect(
+    dialog(page).getByRole("button", { name: "Optimize Wi-Fi" }),
+  ).toHaveCount(0);
+  await expect(
+    dialog(page).getByRole("button", { name: "Scan Wi-Fi" }),
+  ).toBeVisible();
+  await mesh.evaluate((element) => {
+    const { hass } = globalThis.wifiFixture;
+    hass.states = Object.fromEntries(
+      Object.entries(hass.states).filter(([id]) =>
+        id.startsWith("device_tracker."),
+      ),
+    );
+    element.hass = { ...hass };
+  });
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(opener).toHaveCount(0);
+  await expect(mesh.getByRole("switch")).toHaveCount(0);
+  await expect(mesh.locator(".node.root")).toBeVisible();
+  expect(await presses(page)).toEqual([]);
 });
 
 test("shows live main Deco channels and names the monitor in all four languages", async ({
@@ -470,6 +505,16 @@ test("scans once on request, reopens without a scan, and compares real readings 
   await expect(popup.locator(".wifi-advice p")).toHaveText(
     "No new scan result was reported.",
   );
+  await update(page, "sensor.mesh_a_result", "optimizable", {
+    outcome: "advice_changed",
+    acknowledged: true,
+  });
+  await expect(popup.locator(".wifi-advice")).toContainText(
+    "Deco updated the advice. No completed scan was observed.",
+  );
+  await expect(
+    popup.locator(".wifi-advice").getByText("Deco reported a completed scan."),
+  ).toHaveCount(0);
   await expect(popup.locator(".wifi-sweep")).toHaveCount(0);
   await popup
     .getByRole("button", { name: "Optimize Wi-Fi", exact: true })
@@ -730,6 +775,9 @@ test("animates a scan without readings and shows reported channels when the verd
   await update(page, "sensor.mesh_a_result", "scanning");
   const sweep = popup.locator(".wifi-scan-placeholder .wifi-sweep");
   await expect(sweep).toBeVisible();
+  await expect(popup.locator(".wifi-schematic")).toHaveText(
+    "Schematic animation based on the Deco status.",
+  );
   const transform = await sweep.evaluate(
     (el) => el.ownerDocument.defaultView.getComputedStyle(el).transform,
   );

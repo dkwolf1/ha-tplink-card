@@ -1,5 +1,5 @@
 /*
- * ha-tplink-card v3.0.1
+ * ha-tplink-card v3.0.2
  * Home Assistant Lovelace card for compatible tplink_deco integrations.
  * No external dependencies, no direct modem credentials/API calls.
  * MIT License - 2026
@@ -337,8 +337,14 @@
       "Hauptnetz",
       "Réseau principal",
     ],
-    guestNetwork: ["Guest network", "Gastnetwerk", "Gastnetz", "Réseau invité"],
+    guestNetwork: ["Guest Wi-Fi", "Gastwifi", "Gast-WLAN", "Wi-Fi invité"],
     iotNetwork: ["IoT network", "IoT-netwerk", "IoT-Netz", "Réseau IoT"],
+    iotWifi24: [
+      "IoT Wi-Fi 2.4 GHz",
+      "IoT-wifi 2,4 GHz",
+      "IoT-WLAN 2,4 GHz",
+      "Wi-Fi IoT 2,4 GHz",
+    ],
     wifiSwitchError: [
       "Could not change the Wi-Fi network.",
       "Wifi-netwerk wijzigen mislukt.",
@@ -580,10 +586,10 @@
       "Canaux actuels",
     ],
     wifiLab: [
-      "Deco Wi-Fi · Frequency Lab",
-      "Deco Wifi · Frequentielab",
-      "Deco-WLAN · Frequenzlabor",
-      "Wi-Fi Deco · Labo des fréquences",
+      "Deco Wi-Fi diagnostics",
+      "Deco wifi-diagnostiek",
+      "Deco-WLAN-Diagnose",
+      "Diagnostic Wi-Fi Deco",
     ],
     wifiScan: [
       "Scan Wi-Fi",
@@ -622,6 +628,12 @@
       "Schematische weergave van het gemelde primaire kanaal. De breedte staat in MHz.",
       "Schematische Darstellung des gemeldeten Primärkanals. Die Breite wird in MHz angezeigt.",
       "Vue schématique du canal primaire signalé. La largeur est indiquée en MHz.",
+    ],
+    wifiAnimation: [
+      "Schematic animation based on the Deco status.",
+      "Schematische animatie op basis van de Deco-status.",
+      "Schematische Animation auf Basis des Deco-Status.",
+      "Animation schématique basée sur l’état du Deco.",
     ],
     wifiNoBands: [
       "Deco has not reported channel data yet.",
@@ -732,10 +744,10 @@
       "Deco a accusé réception de la demande d’analyse.",
     ],
     wifiAdviceChanged: [
-      "Deco reported updated advice.",
-      "Deco heeft gewijzigd advies gemeld.",
-      "Deco hat eine neue Empfehlung gemeldet.",
-      "Deco a signalé un nouveau conseil.",
+      "Deco updated the advice. No completed scan was observed.",
+      "Deco meldde nieuw advies. Er is geen voltooide scan waargenomen.",
+      "Deco hat die Empfehlung aktualisiert. Ein abgeschlossener Scan wurde nicht beobachtet.",
+      "Deco a actualisé le conseil. Aucune analyse terminée n’a été observée.",
     ],
     wifiOptimized: [
       "Deco no longer recommends optimization.",
@@ -1452,6 +1464,7 @@
         wifi[band] = {
           id: entity,
           switchId: networkSwitch,
+          switchAvailable,
           on: switchAvailable
             ? switchState === "on"
             : state && valid(state.state)
@@ -2237,22 +2250,32 @@
         // A freshly registered Home Assistant button can have state "unknown".
         return !!entity && entity.state !== "unavailable";
       };
-      const canOpen = this._wifiControlsSupported();
+      const supported = this._wifiControlsSupported();
       const canPress =
-        canOpen &&
+        supported &&
         !!hass.user?.id &&
         hass.user.is_admin === true &&
         hass.connected !== false &&
         !!hass.services?.button?.press &&
         typeof hass.callService === "function";
+      const bands = this._wifiReadings(channels);
+      const advice = stateVal(hass, adviceId);
+      const scanButton = canPress && available(scan) ? scan : null;
+      const canOpen =
+        supported &&
+        !!(
+          advice ||
+          scanButton ||
+          bands.some(({ channel, width }) => channel || width)
+        );
       return {
         key: JSON.stringify([entry, master.id, mac, hass.user?.id]),
         name: master.name,
         channels,
-        bands: this._wifiReadings(channels),
-        advice: stateVal(hass, adviceId),
+        bands,
+        advice,
         canOpen,
-        scan: canPress && available(scan) ? scan : null,
+        scan: scanButton,
         optimize: canPress && available(optimize) ? optimize : null,
       };
     }
@@ -2543,7 +2566,7 @@
       const markup = `<div class="wifi-lab-grid"><section class="wifi-lab-section">
         <h3>${compares ? t.wifiComparison : t.wifiPanelTitle}</h3>
         ${bandMarkup || `<p>${t.wifiNoBands}</p>${animate ? '<div class="wifi-ruler wifi-scan-placeholder" aria-hidden="true"><i class="wifi-sweep"></i></div>' : ""}`}
-        ${bandMarkup ? `<p class="wifi-schematic">${t.wifiSchematic}</p>` : ""}
+        ${bandMarkup || animate ? `<p class="wifi-schematic">${bandMarkup ? t.wifiSchematic : t.wifiAnimation}</p>` : ""}
       </section><section class="wifi-lab-section wifi-advice"><h3>${t.wifiAdvice}</h3>
         <div class="wifi-advice-ring" data-state="${esc(state)}" aria-hidden="true">${ico(optimizing ? "wifi-cog" : scanning ? "wifi-sync" : "wifi", 27)}</div>
         <div><strong>${label}</strong>
@@ -2666,7 +2689,7 @@
       const names = {
         main: t.primaryNetwork,
         guest: t.guestNetwork,
-        iot: t.iotNetwork,
+        iot: d.wifi.iot.switchAvailable ? t.iotWifi24 : t.iotNetwork,
       };
       return `<section class="panel"><div class="section-head"><h3>${ico("wifi", 19)} ${t.wifi}</h3></div><div class="wifi-list">${Object.keys(
         names,
@@ -3186,5 +3209,5 @@
       },
       preview: true,
     });
-  console.info(`%c ${CARD_NAME} v3.0.1 `, "background:#008a80;color:white;");
+  console.info(`%c ${CARD_NAME} v3.0.2 `, "background:#008a80;color:white;");
 })();
