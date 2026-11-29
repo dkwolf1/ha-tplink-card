@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.2
+
+- Align the guest and 2.4 GHz IoT Wi-Fi labels with stable [ha-deco v4.2.0](https://github.com/dkwolf1/ha-deco/releases/tag/v4.2.0). Existing entity IDs still work.
+- Hide unavailable Wi-Fi controls and omit the monitor button when there is no advice, channel data, or scan action to show.
+- Clarify when Deco updates its advice without an observed completed scan. Label the schematic animation when channel data is unavailable.
+
 ## 3.0.1
 
 - Clarify that the linked Deco is unknown when Home Assistant reports a connection type but provides no identifiable uplink Deco.
