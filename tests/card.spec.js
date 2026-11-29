@@ -21,6 +21,7 @@ test("loads as a JavaScript module at the Marketplace resource path", async ({
     "text/javascript",
   );
   await expect(card(page).locator(".node")).toHaveCount(4);
+  await expect(card(page).locator(".header .logo ha-icon")).toBeVisible();
   expect(
     requests.every((request) =>
       ["http:", "data:"].includes(new URL(request.url()).protocol),
@@ -32,6 +33,59 @@ test("loads as a JavaScript module at the Marketplace resource path", async ({
       .every((request) => new URL(request.url()).hostname === "127.0.0.1"),
   ).toBe(true);
 });
+
+for (const status of [200, 404]) {
+  test(`handles Home Assistant Brands API response ${status}`, async ({
+    page,
+  }) => {
+    const path = "/api/brands/integration/tplink_deco/icon.png";
+    await page.route(`**${path}?*`, (route) =>
+      route.fulfill(
+        status === 200
+          ? {
+              status,
+              contentType: "image/png",
+              body: Buffer.from(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a53sAAAAASUVORK5CYII=",
+                "base64",
+              ),
+            }
+          : { status },
+      ),
+    );
+    await page.goto("/demo/");
+    const mesh = card(page);
+    const logo = mesh.locator(".header .logo");
+    await expect(logo.locator("ha-icon")).toBeVisible();
+    const response = page.waitForResponse(
+      (item) => new URL(item.url()).pathname === path,
+    );
+    await mesh.evaluate((element) => {
+      element.hass = {
+        ...element._hass,
+        callWS: async (message) => {
+          if (message.type !== "brands/access_token")
+            throw new Error("Unexpected WebSocket command");
+          return { token: "sample-brand-token" };
+        },
+      };
+    });
+    const url = new URL((await response).url());
+    expect(url.origin).toBe(new URL(page.url()).origin);
+    expect(url.searchParams.get("token")).toBe("sample-brand-token");
+    if (status === 404) {
+      await expect(logo.locator("ha-icon")).toBeVisible();
+      await expect(logo.locator("img")).toHaveCount(0);
+    } else {
+      const icon = logo.locator("img");
+      await expect(icon).toBeVisible();
+      await expect(icon).toHaveAttribute("src", /^blob:/);
+      await expect
+        .poll(() => icon.evaluate((image) => image.naturalWidth))
+        .toBe(1);
+    }
+  });
+}
 
 test("keeps missing states readable when registry or Recorder is unavailable", async ({
   page,

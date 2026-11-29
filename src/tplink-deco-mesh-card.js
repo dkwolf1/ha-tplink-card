@@ -1,5 +1,5 @@
 /*
- * ha-tplink-card v3.0.2
+ * ha-tplink-card v3.0.3
  * Home Assistant Lovelace card for compatible tplink_deco integrations.
  * No external dependencies, no direct modem credentials/API calls.
  * MIT License - 2026
@@ -1122,6 +1122,7 @@
       this._regError = false;
       this._registryConnection = null;
       this._registryLoading = false;
+      this._decoIcon = null;
       this._history = { down: [], up: [] };
       this._historyKey = "";
       this._historyAt = 0;
@@ -1170,10 +1171,12 @@
     }
     connectedCallback() {
       this._resizeObserver?.observe(this);
+      this._ensureDecoIcon();
       this._queueRender();
     }
     disconnectedCallback() {
       this._resizeObserver?.disconnect();
+      this._clearDecoIcon();
       this._clientRenameDialog?.element.close();
       this._wifiDialog?.element.close();
       clearTimeout(this._wifiTimer);
@@ -1195,6 +1198,7 @@
         this._hass?.connection !== value?.connection ||
         this._hass?.user?.id !== value?.user?.id
       ) {
+        this._clearDecoIcon();
         this._clientActionFeedback = new Map();
         this._wifiSwitchFeedback = new Map();
         this._clientRenameDialog?.element.close();
@@ -1203,7 +1207,47 @@
       if (this._ui !== hassUi(value)) this._clientRenameDialog?.element.close();
       this._hass = value;
       this._ensureRegistry();
+      this._ensureDecoIcon();
       this._queueRender();
+    }
+    _clearDecoIcon() {
+      if (this._decoIcon?.url) URL.revokeObjectURL(this._decoIcon.url);
+      this._decoIcon = null;
+    }
+    async _ensureDecoIcon() {
+      const hass = this._hass;
+      if (
+        !this.isConnected ||
+        !hass?.callWS ||
+        hass.connected === false ||
+        this._decoIcon
+      )
+        return;
+      const request = {};
+      this._decoIcon = request;
+      try {
+        const { token } = await hass.callWS({ type: "brands/access_token" });
+        if (this._decoIcon !== request || typeof token !== "string" || !token)
+          return;
+        const query = new URLSearchParams({ token, placeholder: "no" });
+        const response = await fetch(
+          `/api/brands/integration/${DECO_DOMAIN}/icon.png?${query}`,
+          {
+            referrerPolicy: "no-referrer",
+          },
+        );
+        if (
+          !response.ok ||
+          !response.headers.get("content-type")?.startsWith("image/png")
+        )
+          return;
+        const image = await response.blob();
+        if (this._decoIcon !== request) return;
+        request.url = URL.createObjectURL(image);
+        this._queueRender();
+      } catch {
+        // Older Home Assistant versions and missing brand assets use the built-in icon.
+      }
     }
     get _ui() {
       return hassUi(this._hass);
@@ -2843,7 +2887,10 @@
       const updateLabel = Number.isFinite(lastUpdate)
         ? message(t.updated, { time: timeLabel(lastUpdate) })
         : t.noUpdate;
-      const markup = `<style>${STYLE}</style><ha-card lang="${this._ui.language}" class="frame ${layout}"><div class="aura"></div><div class="header"><div class="logo">${ico("access-point-network", 27)}</div><div class="head-title"><h2>${esc(this._config.title || CARD_NAME)}</h2><p>${t.subtitle}</p></div><div class="header-actions"><span class="update-mark">${ico("refresh", 14)} ${esc(updateLabel)}</span><button type="button" data-action="toggle-expand" aria-expanded="${this._expanded}" title="${t.chooseSections}">${ico("tune-variant", 18)}<span class="action-label"> ${t.widgets}</span></button></div></div>${topInfo}<div class="summary">${this._metric("Internet", d.internet === true ? t.online : d.internet === false ? t.offline : t.unknown, "earth")}${this._metric(t.connected, d.clientCount == null ? "—" : d.clientCount, "devices")}${this._metric(t.download, field(d.down, ` ${t.trafficUnit}`), "arrow-down-bold")}${this._metric(t.upload, field(d.up, ` ${t.trafficUnit}`), "arrow-up-bold")}</div>${this._expanded ? this._sectionChoices() : ""}${body}<div class="footer"><span>${this._statusPill(d.polling, t.pollingOn, t.pollingOff)}</span><span>${esc(CARD_NAME)}</span></div></ha-card>`;
+      const icon = this._decoIcon?.url
+        ? `<img src="${esc(this._decoIcon.url)}" width="34" height="34" alt="">`
+        : ico("access-point-network", 27);
+      const markup = `<style>${STYLE}</style><ha-card lang="${this._ui.language}" class="frame ${layout}"><div class="aura"></div><div class="header"><div class="logo">${icon}</div><div class="head-title"><h2>${esc(this._config.title || CARD_NAME)}</h2><p>${t.subtitle}</p></div><div class="header-actions"><span class="update-mark">${ico("refresh", 14)} ${esc(updateLabel)}</span><button type="button" data-action="toggle-expand" aria-expanded="${this._expanded}" title="${t.chooseSections}">${ico("tune-variant", 18)}<span class="action-label"> ${t.widgets}</span></button></div></div>${topInfo}<div class="summary">${this._metric("Internet", d.internet === true ? t.online : d.internet === false ? t.offline : t.unknown, "earth")}${this._metric(t.connected, d.clientCount == null ? "—" : d.clientCount, "devices")}${this._metric(t.download, field(d.down, ` ${t.trafficUnit}`), "arrow-down-bold")}${this._metric(t.upload, field(d.up, ` ${t.trafficUnit}`), "arrow-up-bold")}</div>${this._expanded ? this._sectionChoices() : ""}${body}<div class="footer"><span>${this._statusPill(d.polling, t.pollingOn, t.pollingOff)}</span><span>${esc(CARD_NAME)}</span></div></ha-card>`;
       if (this._lastMarkup !== markup) {
         this._lastMarkup = markup;
         const activeElement = this.shadowRoot.activeElement;
@@ -2911,7 +2958,7 @@
     .frame{position:relative;display:block;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 45% 0%,#0a3945 0%,transparent 48%),linear-gradient(146deg,#081c2b,#071322 58%,#0b2133)!important;color:#eaf6ff!important;border:1px solid rgba(65,221,218,.36);box-shadow:0 14px 42px #0005,inset 0 1px 0 #ffffff0e;border-radius:20px;min-width:0;padding:18px}
     .aura{position:absolute;inset:-100px -150px auto 5%;height:230px;background:radial-gradient(ellipse,#25d6b81b,transparent 70%);pointer-events:none;z-index:-1}
     .header,.header-actions,.summary,.metric,.section-head,.status,.topology-meta,.topology-note,.footer,.wifi-row,.wifi-row>span,.legend,.traffic-now,.detail-grid,.client-chips{display:flex;align-items:center;gap:9px}
-    .header{margin-bottom:16px}.logo{height:42px;width:42px;display:grid;place-items:center;color:#72ffdc;background:linear-gradient(135deg,#0a706d,#113143);border:1px solid #55ead34e;border-radius:13px;box-shadow:0 0 25px #00bfa427}
+    .header{margin-bottom:16px}.logo{height:42px;width:42px;flex:none;display:grid;place-items:center;color:#72ffdc;background:#092534;border:1px solid #55ead34e;border-radius:13px;box-shadow:0 0 25px #00bfa427}.logo img{display:block;object-fit:contain}
     .head-title{flex:1;min-width:0}.head-title h2{font-size:21px;letter-spacing:-.4px;margin:0;line-height:1.25;color:#fff}.head-title p{margin:3px 0 0;color:#9fbdc6;font-size:12px}
     .header-actions{gap:10px}.header-actions button,.tiny-btn,.hour{display:inline-flex;align-items:center;justify-content:center;gap:5px;color:#d5eaff;border:1px solid #78cfdc44;background:#112f3c;border-radius:11px;padding:7px 10px;transition:background .2s}.header-actions button:hover,.tiny-btn:hover,.hour:hover{background:#174d57}
     .update-mark{display:flex;align-items:center;gap:4px;color:#add0d9;font-size:11px}.status i,.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#72939d;margin-right:4px}.status.ok i,.dot.on{background:#36ef9d;box-shadow:0 0 8px #36efa388}.status.bad i,.dot.off{background:#ff7b70}.status{gap:3px;font-size:11px;color:#afcdd5;white-space:nowrap}.status.ok{color:#5bf0b6}.status.bad{color:#ff988b}
@@ -3209,5 +3256,5 @@
       },
       preview: true,
     });
-  console.info(`%c ${CARD_NAME} v3.0.2 `, "background:#008a80;color:white;");
+  console.info(`%c ${CARD_NAME} v3.0.3 `, "background:#008a80;color:white;");
 })();
