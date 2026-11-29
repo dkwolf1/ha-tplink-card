@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.3
+
+- Use the installed TP-Link Deco integration icon in the card header through Home Assistant's [Brands API](https://contributors.home-assistant.io/blog/2026/02/24/brands-proxy-api/).
+- Fall back to the built-in network icon when the Brands API or the integration icon is unavailable.
+
 ## 3.0.2
 
 - Align the guest and 2.4 GHz IoT Wi-Fi labels with stable [ha-deco v4.2.0](https://github.com/dkwolf1/ha-deco/releases/tag/v4.2.0). Existing entity IDs still work.
