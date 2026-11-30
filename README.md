@@ -79,6 +79,12 @@ This updates the name on the Deco and preserves the Home Assistant entity ID. Th
 
 ![English client rename dialog with an example name and a confirmation button](docs/screenshots/client-rename-en.png)
 
+### Restart a Deco or the mesh
+
+Home Assistant administrators can use the restart icon in a Deco's details or open **Manage** above the mesh diagram to restart the whole mesh. Enable **Reboot Deco** for the device or **Reboot mesh** on the main Deco in Home Assistant first. The card shows an action when the matching entity is enabled and available in the selected integration entry. The published ha-deco v4.2.0 release does not include the restart entities. [Wiki instructions](https://github.com/dkwolf1/ha-tplink-card/wiki/Installation#restart-a-deco-or-the-mesh)
+
+Read the warning and, if the integration asks for confirmation, click **Confirm restart** yourself within 30 seconds with the same administrator account. A sent command means the integration accepted the request. Your connection may drop temporarily.
+
 ### Wi-Fi channels and experimental optimization
 
 **Compatibility change in ha-tplink-card v3.0.0.** The **Wi-Fi scan and optimization** button and the **Guest Wi-Fi** and **IoT Wi-Fi 2.4 GHz** switches require **dkwolf1/ha-deco v4.2.0-beta.2 or later** and compatible entities for the selected mesh. The card checks the installed version reported by Home Assistant. Earlier versions can still show channels, widths and network status when reported. [ha-deco v4.2.0](https://github.com/dkwolf1/ha-deco/releases/tag/v4.2.0)
@@ -198,6 +204,12 @@ client_rename: true
 Laat **Clients** zichtbaar. Kies bij meerdere meshes **Mesh-installatie** in de kaarteditor of stel `entry_id` in via YAML. Open als Home Assistant-beheerder **Clientbeheer**, kies **Hernoemen** bij een verbonden client, voer een naam van maximaal 32 UTF-8-bytes in en kies **Hernoemen bevestigen**. De kaart toont de optie alleen als ze de juiste mesh en het MAC-adres kan verifiëren.
 
 De naam wijzigt op de Deco en de Home Assistant-entiteits-ID blijft gelijk. De kaart toont een eventuele fout en geeft de nieuwe naam weer zodra Home Assistant die doorgeeft. [Bekijk het hernoemvenster](docs/screenshots/client-rename.png)
+
+### Een Deco of de mesh herstarten
+
+Home Assistant-beheerders kunnen het herstarticoon in het detailpaneel gebruiken of via **Beheer** boven het meshdiagram de hele mesh herstarten. Schakel eerst **Deco herstarten** in voor het apparaat of **Mesh herstarten** op de hoofd-Deco. De bediening verschijnt als de bijbehorende entiteit in de gekozen integratie-instance is ingeschakeld en beschikbaar is. De gepubliceerde ha-deco-release v4.2.0 bevat de herstartentiteiten nog niet. [Uitleg in de wiki](https://github.com/dkwolf1/ha-tplink-card/wiki/Installatie#een-deco-of-de-mesh-herstarten)
+
+Lees de waarschuwing. Vraagt de integratie om bevestiging, klik dan zelf binnen 30 seconden op **Herstart bevestigen** met hetzelfde beheerdersaccount. Bij een verstuurde opdracht heeft de integratie het verzoek geaccepteerd. Je verbinding kan tijdelijk wegvallen.
 
 ### Wifi-kanalen en experimentele optimalisatie
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.1.0
+
+- Restart an individual Deco from its details or the whole mesh from **Manage**. Home Assistant administrators need enabled restart buttons from a compatible ha-deco build. The published ha-deco v4.2.0 release does not include them.
+- Match restart buttons to the Home Assistant device and integration entry. Confirm the restart manually if the integration asks for a second press within 30 seconds.
+- Refresh the mesh when Deco trackers or restart buttons change in Home Assistant. Keep restart results visible if the button goes offline during a request.
+- Provide restart controls and feedback in English, Dutch, German and French.
+
 ## 3.0.3
 
 - Use the installed TP-Link Deco integration icon in the card header through Home Assistant's [Brands API](https://contributors.home-assistant.io/blog/2026/02/24/brands-proxy-api/).
