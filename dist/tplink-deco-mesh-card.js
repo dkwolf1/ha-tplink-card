@@ -1,5 +1,5 @@
 /*
- * ha-tplink-card v3.0.3
+ * ha-tplink-card v3.1.0
  * Home Assistant Lovelace card for compatible tplink_deco integrations.
  * No external dependencies, no direct modem credentials/API calls.
  * MIT License - 2026
@@ -46,6 +46,7 @@
     band6_2: ["6 GHz (2)", 1, 233],
   };
   const WIFI_BUSY = new Set(["scanning", "optimizing", "confirm_optimization"]);
+  const REBOOT_CONFIRM_MS = 30_000;
   const wifiSessions = new WeakMap();
   const MESSAGES = {
     auto: ["Automatic", "Automatisch", "Automatisch", "Automatique"],
@@ -250,6 +251,67 @@
       "Details sluiten",
       "Details schließen",
       "Fermer les détails",
+    ],
+    meshManagement: ["Manage", "Beheer", "Verwalten", "Gérer"],
+    rebootDeco: [
+      "Restart {name}…",
+      "{name} herstarten…",
+      "{name} neu starten…",
+      "Redémarrer {name}…",
+    ],
+    rebootMesh: [
+      "Restart the mesh…",
+      "Hele mesh herstarten…",
+      "Gesamtes Mesh neu starten…",
+      "Redémarrer le réseau maillé…",
+    ],
+    rebootDecoPrompt: [
+      "Restart {name}? Devices connected to this Deco may briefly lose their connection.",
+      "Wil je {name} herstarten? Apparaten die met deze Deco verbonden zijn, kunnen kort hun verbinding verliezen.",
+      "Möchtest du {name} neu starten? Geräte an diesem Deco können kurz die Verbindung verlieren.",
+      "Redémarrer {name} ? Les appareils connectés à ce Deco peuvent être brièvement déconnectés.",
+    ],
+    rebootMeshPrompt: [
+      "Restart the entire mesh? Wi-Fi and internet may briefly be unavailable.",
+      "Wil je de hele mesh herstarten? Wifi en internet kunnen tijdelijk wegvallen.",
+      "Möchtest du das gesamte Mesh neu starten? WLAN und Internet können kurz ausfallen.",
+      "Redémarrer tout le réseau maillé ? Le Wi-Fi et Internet peuvent être brièvement indisponibles.",
+    ],
+    rebootConfirm: [
+      "Confirm restart",
+      "Herstart bevestigen",
+      "Neustart bestätigen",
+      "Confirmer le redémarrage",
+    ],
+    rebootAwaiting: [
+      "Confirm within 30 seconds to send the restart command.",
+      "Bevestig binnen 30 seconden om de herstartopdracht te versturen.",
+      "Bestätige innerhalb von 30 Sekunden, um den Neustartbefehl zu senden.",
+      "Confirmez dans les 30 secondes pour envoyer la commande de redémarrage.",
+    ],
+    rebootExpired: [
+      "The confirmation expired. Start again if you still want to restart.",
+      "De bevestiging is verlopen. Begin opnieuw als je nog wilt herstarten.",
+      "Die Bestätigung ist abgelaufen. Starte den Vorgang erneut, wenn du den Neustart noch ausführen möchtest.",
+      "Le délai de confirmation a expiré. Recommencez si vous souhaitez toujours redémarrer.",
+    ],
+    rebootSent: [
+      "Restart command sent.",
+      "Herstartopdracht verstuurd.",
+      "Neustartbefehl gesendet.",
+      "Commande de redémarrage envoyée.",
+    ],
+    rebootFailed: [
+      "The restart could not be verified.",
+      "De herstart kon niet worden bevestigd.",
+      "Der Neustart konnte nicht bestätigt werden.",
+      "Le redémarrage n’a pas pu être confirmé.",
+    ],
+    rebootUnavailable: [
+      "The restart button is unavailable.",
+      "De herstartknop is niet beschikbaar.",
+      "Die Neustarttaste ist nicht verfügbar.",
+      "Le bouton de redémarrage est indisponible.",
     ],
     memory: ["Memory", "Geheugen", "Arbeitsspeicher", "Mémoire"],
     backhaulSpeed: [
@@ -1122,6 +1184,8 @@
       this._regError = false;
       this._registryConnection = null;
       this._registryLoading = false;
+      this._registryDirty = false;
+      this._registrySubscription = null;
       this._decoIcon = null;
       this._history = { down: [], up: [] };
       this._historyKey = "";
@@ -1136,6 +1200,9 @@
       this._wifiTimer = null;
       this._wifiOwner = {};
       this._wifiManifest = null;
+      this._reboot = null;
+      this._rebootTimer = null;
+      this._rebootMenuOpen = false;
       this._chartTime = null;
       this._localSections = null;
       this._expanded = false;
@@ -1172,13 +1239,17 @@
     connectedCallback() {
       this._resizeObserver?.observe(this);
       this._ensureDecoIcon();
+      this._watchRegistry();
+      this._ensureRegistry(true);
       this._queueRender();
     }
     disconnectedCallback() {
       this._resizeObserver?.disconnect();
+      this._unwatchRegistry();
       this._clearDecoIcon();
       this._clientRenameDialog?.element.close();
       this._wifiDialog?.element.close();
+      this._clearReboot();
       clearTimeout(this._wifiTimer);
     }
     setConfig(config) {
@@ -1186,6 +1257,7 @@
         throw new Error(
           message(this._ui.t.typeError, { type: `custom:${CARD_TYPE}` }),
         );
+      if (this._config.entry_id !== config.entry_id) this._clearReboot();
       this._config = { ...config };
       this._localSections = null;
       this._historyKey = "";
@@ -1194,19 +1266,26 @@
     }
     set hass(value) {
       if (value?.connected === false) this._wifiManifest = null;
-      if (
-        this._hass?.connection !== value?.connection ||
-        this._hass?.user?.id !== value?.user?.id
-      ) {
+      const connectionChanged = this._hass?.connection !== value?.connection;
+      const reconnected =
+        this._hass?.connected === false && value?.connected === true;
+      if (connectionChanged || this._hass?.user?.id !== value?.user?.id) {
         this._clearDecoIcon();
+        this._clearReboot();
         this._clientActionFeedback = new Map();
         this._wifiSwitchFeedback = new Map();
         this._clientRenameDialog?.element.close();
         this._wifiDialog?.element.close();
       }
+      if (connectionChanged) {
+        this._unwatchRegistry();
+        this._registry = null;
+        this._registryConnection = null;
+      }
       if (this._ui !== hassUi(value)) this._clientRenameDialog?.element.close();
       this._hass = value;
-      this._ensureRegistry();
+      this._watchRegistry();
+      this._ensureRegistry(reconnected);
       this._ensureDecoIcon();
       this._queueRender();
     }
@@ -1282,31 +1361,73 @@
         this._render();
       });
     }
-    async _ensureRegistry() {
+    async _watchRegistry() {
+      const connection = this._hass?.connection;
+      if (
+        !this.isConnected ||
+        !connection?.subscribeEvents ||
+        this._registrySubscription?.connection === connection
+      )
+        return;
+      const subscription = { connection };
+      this._registrySubscription = subscription;
+      try {
+        const unsubscribe = await connection.subscribeEvents((event) => {
+          const id = event?.data?.entity_id;
+          if (
+            this._registrySubscription === subscription &&
+            /^(device_tracker|button)\./.test(id || "")
+          )
+            this._ensureRegistry(true);
+        }, "entity_registry_updated");
+        if (this._registrySubscription === subscription)
+          subscription.unsubscribe = unsubscribe;
+        else await unsubscribe();
+      } catch {
+        // The initial lookup and reconnect refresh still work without registry events.
+      }
+    }
+    _unwatchRegistry() {
+      const subscription = this._registrySubscription;
+      this._registrySubscription = null;
+      if (subscription?.unsubscribe)
+        Promise.resolve()
+          .then(() => subscription.unsubscribe())
+          .catch(() => {});
+    }
+    async _ensureRegistry(force = false) {
       const conn = this._hass?.connection;
       if (
         !conn?.sendMessagePromise ||
-        this._registryLoading ||
-        this._registryConnection === conn
+        this._hass.connected === false ||
+        (!force && this._registryConnection === conn)
       )
         return;
+      if (this._registryLoading) {
+        this._registryDirty = true;
+        return;
+      }
       this._registryLoading = true;
       this._registryConnection = conn;
       try {
         const entities = await conn.sendMessagePromise({
           type: "config/entity_registry/list",
         });
-        if (this._registryConnection !== conn) return;
+        if (this._hass?.connection !== conn) return;
         this._registry = (Array.isArray(entities) ? entities : []).filter(
           (e) => e.platform === "tplink_deco",
         );
         this._regError = false;
       } catch (e) {
-        if (this._registryConnection !== conn) return;
+        if (this._hass?.connection !== conn) return;
         this._registry = null;
         this._regError = true;
       } finally {
         this._registryLoading = false;
+        if (this._registryDirty) {
+          this._registryDirty = false;
+          this._ensureRegistry(true);
+        }
         this._queueRender();
       }
     }
@@ -1546,6 +1667,7 @@
         master,
         clients,
         wifi,
+        reboot: this._rebootTargets(regs, entries, nodes),
         wifiMonitor: this._wifiMonitorData(wifiMesh),
         down,
         up,
@@ -1981,6 +2103,11 @@
         this._openWifiMonitor();
       } else if (a === "wifi-switch") {
         this._setWifiNetwork(b);
+      } else if (a === "reboot-menu") {
+        this._rebootMenuOpen = !this._rebootMenuOpen;
+        this._queueRender();
+      } else if (a === "reboot-mesh" || a === "reboot-node") {
+        this._pressReboot(b, a === "reboot-mesh");
       } else if (a === "toggle-clients") {
         this._showAllClients = !this._showAllClients;
         this._queueRender();
@@ -2017,6 +2144,173 @@
     _metric(label, value, icon) {
       return `<div class="metric"><span class="metric-icon">${ico(icon, 22)}</span><div><small title="${esc(label)}">${esc(label)}</small><strong title="${esc(value)}">${esc(value)}</strong></div></div>`;
     }
+    _rebootTargets(regs, entries, nodes) {
+      const hass = this._hass;
+      const targets = { mesh: null, nodes: new Map() };
+      if (
+        !entries.selected ||
+        entries.multiple ||
+        hass?.connected === false ||
+        hass?.user?.is_admin !== true ||
+        !hass.user.id ||
+        !hass.services?.button?.press ||
+        !hass.connection?.sendMessagePromise ||
+        this._registryLoading ||
+        this._registryConnection !== hass.connection
+      )
+        return targets;
+
+      const buttons = regs.filter(
+        (row) =>
+          row.platform === DECO_DOMAIN &&
+          row.config_entry_id === entries.selected &&
+          row.entity_id?.startsWith("button.") &&
+          !row.disabled_by,
+      );
+      const find = (node, translationKey) => {
+        if (!node.deviceId) return null;
+        const matches = buttons.filter(
+          (row) =>
+            row.device_id === node.deviceId &&
+            row.translation_key === translationKey,
+        );
+        if (matches.length !== 1) return null;
+        const entity = stateVal(hass, matches[0].entity_id);
+        return entity && entity.state !== "unavailable"
+          ? matches[0].entity_id
+          : null;
+      };
+      for (const node of nodes) {
+        const entity = find(node, "reboot_deco");
+        if (entity) targets.nodes.set(node.id, entity);
+      }
+      const masters = nodes.filter((node) => node.master);
+      if (masters.length === 1) targets.mesh = find(masters[0], "reboot_mesh");
+      return targets;
+    }
+    _clearReboot() {
+      if (this._rebootTimer !== null) clearTimeout(this._rebootTimer);
+      this._rebootTimer = null;
+      this._reboot = null;
+      this._rebootMenuOpen = false;
+    }
+    async _pressReboot(button, mesh) {
+      const { reboot, nodes, entries } = this._data();
+      const entity = mesh ? reboot.mesh : reboot.nodes.get(this._selectedNode);
+      const previous = this._reboot;
+      const awaiting = previous?.status === "rebootAwaiting";
+      const confirm = button.dataset.confirm === "true";
+      if (
+        !entity ||
+        entity !== button.dataset.entity ||
+        previous?.busy ||
+        (awaiting && previous.entity !== entity) ||
+        confirm !== awaiting
+      )
+        return;
+
+      const { t } = this._ui;
+      if (confirm) {
+        if (Date.now() >= previous.deadline) {
+          previous.status = "rebootExpired";
+          this._queueRender();
+          return;
+        }
+      } else {
+        const node = nodes.find((entry) => entry.id === this._selectedNode);
+        const prompt = mesh
+          ? t.rebootMeshPrompt
+          : message(t.rebootDecoPrompt, { name: node.name });
+        if (!window.confirm(prompt)) return;
+      }
+      if (this._rebootTimer !== null) clearTimeout(this._rebootTimer);
+      this._rebootTimer = null;
+      const request = {
+        entity,
+        entry: entries.selected,
+        nodeId: mesh ? undefined : this._selectedNode,
+        busy: true,
+      };
+      const sentAt = Date.now();
+      this._reboot = request;
+      this._queueRender();
+      try {
+        await this._hass.connection.sendMessagePromise({
+          type: "call_service",
+          domain: "button",
+          service: "press",
+          target: { entity_id: entity },
+        });
+        request.status = "rebootSent";
+      } catch (error) {
+        if (this._reboot !== request) return;
+        if (
+          error?.translation_domain === DECO_DOMAIN &&
+          error.translation_key === "reboot_press_again"
+        ) {
+          request.deadline = sentAt + REBOOT_CONFIRM_MS;
+          request.status = "rebootAwaiting";
+          this._rebootTimer = setTimeout(
+            () => {
+              this._rebootTimer = null;
+              request.status = "rebootExpired";
+              this._queueRender();
+            },
+            Math.max(0, request.deadline - Date.now()),
+          );
+        } else if (
+          error?.translation_domain === DECO_DOMAIN &&
+          error.translation_key === "reboot_unavailable"
+        ) {
+          request.status = "rebootUnavailable";
+        } else {
+          request.status = "rebootFailed";
+          if (
+            !(
+              error?.translation_domain === DECO_DOMAIN &&
+              error.translation_key === "reboot_not_verified"
+            ) &&
+            typeof error?.message === "string"
+          ) {
+            request.reason = error.message;
+          }
+        }
+      } finally {
+        if (this._reboot === request) {
+          request.busy = false;
+          this._queueRender();
+        }
+      }
+    }
+    _rebootControls(entity, label, action, entry, nodeId) {
+      const { t } = this._ui;
+      const request = this._reboot;
+      const current =
+        request &&
+        request.entry === entry &&
+        request.nodeId === nodeId &&
+        (!entity || request.entity === entity) &&
+        this._hass?.user?.is_admin === true
+          ? request
+          : null;
+      const status =
+        !entity && current?.status === "rebootAwaiting"
+          ? "rebootUnavailable"
+          : current?.status;
+      const feedback = status
+        ? `<small class="reboot-feedback" role="${status === "rebootFailed" || status === "rebootUnavailable" ? "alert" : "status"}">${esc(t[status])}${current.reason ? ` ${esc(current.reason)}` : ""}</small>`
+        : "";
+      if (!entity) return { button: "", feedback };
+      const confirm = status === "rebootAwaiting";
+      const disabled = !!(
+        request?.busy ||
+        (!current && request?.status === "rebootAwaiting")
+      );
+      const iconOnly = action === "reboot-node" && !confirm;
+      const text = esc(confirm ? t.rebootConfirm : label);
+      const button = `<button type="button" class="tiny-btn reboot-action${iconOnly ? " detail-icon" : ""}" data-action="${action}" data-entity="${esc(entity)}" data-confirm="${confirm}" aria-disabled="${disabled}"${iconOnly ? ` aria-label="${text}" title="${text}"` : ""}>${ico(confirm ? "check" : "restart", 17)}${iconOnly ? "" : ` ${text}`}</button>`;
+      return { button, feedback };
+    }
     _topology(d, compact) {
       const { t, countLabel } = this._ui;
       const nodes = d.nodes,
@@ -2045,7 +2339,18 @@
         const id = esc(n.id);
         return `<button type="button" data-action="node" data-id="${id}" aria-label="${esc(message(t.nodeDetails, { name: n.name }))}" aria-describedby="link-${id} status-${id}" aria-expanded="${current}" class="node ${root ? "root" : ""} ${current ? "selected" : ""} ${n.online === false ? "offline" : ""}" ${position}><span class="cylinder" aria-hidden="true"></span><span class="node-label"><b title="${esc(n.name)}">${esc(n.name)}</b><span id="link-${id}" class="node-type">${esc(type)}${!root && !parents.get(n) ? `<span class="node-link-unknown">${t.unknownNodeLink}</span>` : ""}</span></span><span id="status-${id}" class="node-info">${this._statusPill(n.online)}<small>${countLabel(n.clientsCount, t.client, t.clientCount)}</small></span></button>`;
       };
-      const meta = `<div class="topology-meta">${ico("access-point-network", 17)} ${countLabel(nodes.length, t.unit, t.units)} · ${countLabel(satellites.length, t.satellite, t.satellites)}${!compact && satellites.length > 10 ? ` · ${esc(satellites.length - 10)} ${t.hiddenNodes}` : ""}</div>`;
+      const controls = this._rebootControls(
+        d.reboot.mesh,
+        t.rebootMesh,
+        "reboot-mesh",
+        d.entries.selected,
+      );
+      const manage =
+        controls.button || controls.feedback
+          ? `<button type="button" class="tiny-btn mesh-manage" data-action="reboot-menu" aria-expanded="${this._rebootMenuOpen}" aria-controls="mesh-management">${ico("cog-outline", 16)} ${t.meshManagement}</button>`
+          : "";
+      const meshReboot = this._rebootMenuOpen ? controls : null;
+      const meta = `<div class="topology-meta">${ico("access-point-network", 17)} <span>${countLabel(nodes.length, t.unit, t.units)} · ${countLabel(satellites.length, t.satellite, t.satellites)}${!compact && satellites.length > 10 ? ` · ${esc(satellites.length - 10)} ${t.hiddenNodes}` : ""}</span>${manage}</div>${manage ? `<div id="mesh-management" class="mesh-management" ${meshReboot ? "" : "hidden"}>${meshReboot ? meshReboot.button + meshReboot.feedback : ""}</div>` : ""}`;
       const desktopSlots = [
         [175, 138],
         [815, 126],
@@ -2106,6 +2411,13 @@
       const { t, field } = this._ui;
       const n = d.nodes.find((n) => n.id === this._selectedNode);
       if (!n) return "";
+      const reboot = this._rebootControls(
+        d.reboot.nodes.get(n.id),
+        message(t.rebootDeco, { name: n.name }),
+        "reboot-node",
+        d.entries.selected,
+        n.id,
+      );
       const line = (l, v) =>
         `<div><small>${esc(l)}</small><b>${esc(v)}</b></div>`;
       const remaining = Math.max(0, n.associated.length - CLIENT_PREVIEW_LIMIT);
@@ -2118,7 +2430,7 @@
             `<span class="client-chip">${ico("cellphone-link", 14)}${esc(c.name)}</span>`,
         )
         .join("");
-      return `<section class="detail-panel" tabindex="-1" aria-labelledby="deco-detail-name"><div class="section-head"><h3 id="deco-detail-name">${ico("router-wireless", 17)} ${esc(n.name)}</h3><button type="button" class="tiny-btn" data-action="clear-node" aria-label="${t.detailsClose}">✕</button></div><div class="detail-grid">${line(t.status, n.online === true ? t.online : n.online === false ? t.offline : "—")}${line(t.backhaul, n.master ? t.mainDeco : n.connection)}${line("CPU", field(n.cpu, t.percent))}${line(t.memory, field(n.memory, t.percent))}${line(t.backhaulSpeed, field(n.backhaulSpeed, " Mbit/s"))}${line(t.backhaulMax, field(n.backhaulMax, " Mbit/s"))}${line(t.model, n.model || "—")}${line(t.connected, n.clientsCount == null ? "—" : n.clientsCount)}</div>${clients ? `<div class="client-chips">${clients}${remaining ? `<button type="button" class="tiny-btn" data-action="toggle-clients" aria-expanded="${this._showAllClients}">${this._showAllClients ? t.fewer : message(t.more, { count: remaining })}</button>` : ""}</div>` : ""}</section>`;
+      return `<section class="detail-panel" tabindex="-1" aria-labelledby="deco-detail-name"><div class="section-head"><h3 id="deco-detail-name">${ico("router-wireless", 17)} ${esc(n.name)}</h3><div class="detail-actions">${reboot.button}<button type="button" class="tiny-btn detail-icon" data-action="clear-node" aria-label="${t.detailsClose}">${ico("close", 17)}</button></div></div>${reboot.feedback}<div class="detail-grid">${line(t.status, n.online === true ? t.online : n.online === false ? t.offline : "—")}${line(t.backhaul, n.master ? t.mainDeco : n.connection)}${line("CPU", field(n.cpu, t.percent))}${line(t.memory, field(n.memory, t.percent))}${line(t.backhaulSpeed, field(n.backhaulSpeed, " Mbit/s"))}${line(t.backhaulMax, field(n.backhaulMax, " Mbit/s"))}${line(t.model, n.model || "—")}${line(t.connected, n.clientsCount == null ? "—" : n.clientsCount)}</div>${clients ? `<div class="client-chips">${clients}${remaining ? `<button type="button" class="tiny-btn" data-action="toggle-clients" aria-expanded="${this._showAllClients}">${this._showAllClients ? t.fewer : message(t.more, { count: remaining })}</button>` : ""}</div>` : ""}</section>`;
     }
     _nodesPanel(d) {
       const { t, field } = this._ui;
@@ -2902,6 +3214,13 @@
           : null;
         const wifiOpenerFocused =
           activeElement?.dataset.action === "wifi-monitor";
+        const rebootFocus = [
+          "reboot-menu",
+          "reboot-mesh",
+          "reboot-node",
+        ].includes(activeElement?.dataset.action)
+          ? activeElement.dataset.action
+          : null;
         const wifiSwitchFocus =
           activeElement?.dataset.action === "wifi-switch"
             ? activeElement.dataset.entity
@@ -2944,6 +3263,10 @@
         if (wifiOpenerFocused)
           this._content
             .querySelector('[data-action="wifi-monitor"]')
+            ?.focus({ preventScroll: true });
+        if (rebootFocus)
+          this._content
+            .querySelector(`[data-action="${rebootFocus}"]`)
             ?.focus({ preventScroll: true });
         if (wifiSwitchFocus)
           Array.from(this._content.querySelectorAll(".wifi-switch"))
@@ -3029,6 +3352,15 @@
     .compact .mesh-canvas-compact .cylinder{position:absolute;left:50%;top:-8px;transform:translateX(-50%);width:22px;height:18px;margin:0}
     .compact .mesh-canvas-compact .node-info{gap:2px 5px}.compact .mesh-canvas-compact .node-info small{display:block}
     .mesh-canvas-compact .link-path,.mesh-canvas-compact .internet-path{vector-effect:non-scaling-stroke;stroke-width:1.4;stroke-dasharray:4 4}
+    .mesh-manage{margin-inline-start:auto;white-space:nowrap}
+    .mesh-management:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 14px 0;padding:4px 8px;background:#081f2c;border:1px solid #24697960;border-radius:10px}
+    .detail-panel .section-head{flex-wrap:wrap}.detail-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-inline-start:auto}
+    .detail-icon{width:34px;min-height:34px;padding:0}.compact .detail-icon{width:40px;min-height:40px}
+    .mesh-management .reboot-action[data-confirm="false"]{border-color:transparent;background:transparent}
+    .mesh-management .reboot-action[data-confirm="false"]:hover{background:#174d57}
+    .reboot-action{min-height:34px;gap:5px}.reboot-action[data-confirm="true"]{color:#ffdb98;border-color:#bf906472;background:#3c3027}.reboot-action[data-confirm="true"]:hover{background:#51402e}
+    .reboot-action[aria-disabled="true"]{opacity:.55;cursor:default}
+    .reboot-feedback{display:block;color:#aac8d3;font-size:11px;line-height:1.4;overflow-wrap:anywhere}.detail-panel .reboot-feedback{margin-bottom:8px}.reboot-feedback[role="alert"]{color:#ff9f9f}
     .wifi-channel-summary{margin-top:10px;padding-top:9px;border-top:1px solid #29808c40}
     .wifi-channel-summary h4{margin:0 0 5px;font-size:12px}
     .wifi-channel-summary dl{display:grid;gap:4px;margin:0;font-size:11px}
@@ -3256,5 +3588,5 @@
       },
       preview: true,
     });
-  console.info(`%c ${CARD_NAME} v3.0.3 `, "background:#008a80;color:white;");
+  console.info(`%c ${CARD_NAME} v3.1.0 `, "background:#008a80;color:white;");
 })();
