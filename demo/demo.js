@@ -10,6 +10,7 @@ const demoIcons = {
   "help-circle-outline": "?",
   lan: "↔",
   memory: "▥",
+  magnify: "⌕",
   refresh: "↻",
   "timer-outline": "◷",
   "tune-variant": "☷",
@@ -96,6 +97,8 @@ for (let i = 0; i < 28; i++) {
   add("device_tracker", `client_${i}`, "client" + i, "client" + i, "home", {
     device_type: "client",
     deco_mac: mac,
+    mac: `02:66:77:88:99:${i.toString(16).padStart(2, "0")}`,
+    ...(i === 0 ? { ip_address: "fd00::10" } : { ip: `192.0.2.${i + 10}` }),
     connection_type:
       i === 0 ? "unknown" : i % 3 === 0 ? "wired" : i % 2 ? "band5" : "band2_4",
     ui_device_name: "Apparaat " + (i + 1),

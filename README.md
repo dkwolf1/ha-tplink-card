@@ -51,6 +51,12 @@ type: custom:tplink-deco-mesh-card
 
 The [extended example](examples/dashboard.yaml) includes history, sections, and an optional label and sensor override. Replace example entity IDs before enabling overrides. Select a Deco to open its details. Hover, tap or focus the plot and use the arrow keys to inspect measurements.
 
+### Find clients
+
+Starting with v3.2.0, select **Find clients** under **Client activity**. Search by name, MAC or IP address and filter by Deco or connection type. Select a linked Deco to open its details. The directory uses the last addresses Home Assistant reported and shows a dash when an address is missing. If you have more than one mesh, choose **Mesh installation** in the editor first.
+
+On a wide dashboard, the mesh sits alongside Wi-Fi and client activity, with the traffic chart below. On narrow screens the selected Deco’s details open directly below the mesh diagram. The header warns when a reported update is at least five minutes old or the connection to Home Assistant is lost.
+
 ### Optional client controls
 
 Client controls are available from card version `v1.5.0`. The card is read-only by default. With [ha-deco v4.0.0](https://github.com/dkwolf1/ha-deco/releases/tag/v4.0.0) or later, a Home Assistant administrator can enable **Allow blocking and unblocking clients** in the card editor or set:
@@ -178,6 +184,12 @@ type: custom:tplink-deco-mesh-card
 ```
 
 Het [uitgebreide voorbeeld](examples/dashboard.yaml) bevat het grafiekvenster, de secties en een optioneel label en sensor-override. Vervang de voorbeeld-entiteits-ID's voordat je die overrides gebruikt. Tik op een Deco voor details. Gebruik de muis, tik of geef de grafiek focus en gebruik de pijltjestoetsen voor meetwaarden.
+
+### Clients zoeken
+
+Kies vanaf v3.2.0 **Clients zoeken** onder **Clientactiviteit**. Zoek op naam, MAC- of IP-adres en filter op Deco of verbindingstype. Kies een gekoppelde Deco om de details te openen. De lijst toont de laatst door Home Assistant gemelde adressen. Ontbreekt een adres, dan zie je een streepje. Kies bij meerdere meshes eerst de juiste **Mesh-installatie** in de kaarteditor.
+
+Op een breed dashboard staan wifi en clientactiviteit naast de mesh, met de verkeersgrafiek eronder. Op een smal scherm openen Deco-details direct onder het diagram. Bovenaan verschijnt een waarschuwing als gemelde gegevens minstens vijf minuten oud zijn of de verbinding met Home Assistant wegvalt.
 
 ### Optioneel clientbeheer
 

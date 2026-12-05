@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.2.0
+
+- Give the mesh more room in wide layouts, with Wi-Fi and client activity beside it and a full-width traffic chart below. On mobile, Deco details appear directly beneath the diagram. CPU, memory, backhaul speed and API timing are grouped under **Technical diagnostics**.
+- Show how many Decos are online and how recent reported data is. Warn when a known update is at least five minutes old or the connection to Home Assistant is lost.
+- Add **Find clients** to search the selected mesh by name, MAC or IP address and filter by Deco or connection type. Open the linked Deco from a result or use enabled client controls with the existing administrator checks.
+- Add English, Dutch, German and French text for the client directory and data freshness and refresh the desktop and mobile examples.
+- Update the indirect development dependencies `cross-spawn` and `minimatch` to patched versions.
+
 ## 3.1.0
 
 - Restart an individual Deco from its details or the whole mesh from **Manage**. Home Assistant administrators need enabled restart buttons from a compatible ha-deco build. The published ha-deco v4.2.0 release does not include them.

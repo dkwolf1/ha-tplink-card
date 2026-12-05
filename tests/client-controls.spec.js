@@ -95,12 +95,55 @@ const renameButton = (page, name = "Test phone") =>
 const renameDialog = (page) => card(page).getByRole("dialog");
 const renameConfig = { client_rename: true };
 
+test("scopes the directory to the selected mesh and reuses eligible client actions", async ({
+  page,
+}) => {
+  await setUp(page, {
+    multiple: true,
+    phoneState: "home",
+    renameService: true,
+    config: renameConfig,
+  });
+  const mesh = card(page);
+  const opener = mesh.getByRole("button", { name: "Clients zoeken" });
+  await expect(mesh.locator(".notice")).toBeVisible();
+  await expect(opener).toHaveCount(0);
+  await mesh.evaluate((element) => {
+    element.setConfig({
+      type: "custom:tplink-deco-mesh-card",
+      entry_id: "entry-a",
+      client_rename: true,
+    });
+  });
+  await opener.click();
+  const directory = mesh.getByRole("dialog", { name: "Clients zoeken" });
+  await expect(directory.getByText("Test tablet")).toHaveCount(0);
+  const row = directory
+    .locator(".directory-row")
+    .filter({ hasText: "Test phone" });
+  await expect(row.locator("dd")).toHaveText(["02:00:00:00:00:A1", "—"]);
+  const invalid = directory
+    .locator(".directory-row")
+    .filter({ hasText: "Bad MAC" });
+  await expect(invalid.locator("dd")).toHaveText(["—", "—"]);
+  await expect(invalid.getByRole("button", { name: /Hernoemen/ })).toHaveCount(
+    0,
+  );
+  await row.getByRole("button", { name: "Hernoemen: Test phone" }).click();
+  await expect(mesh.locator(".client-rename-dialog")).toBeVisible();
+  await mesh.locator(".client-rename-dialog input").press("Escape");
+  await expect(directory).toBeVisible();
+});
+
 for (const labels of [
   {
     locale: "de-DE",
     code: "de",
     activity: "Netzwerkaktivität",
     online: "Online",
+    findClients: "Geräte suchen",
+    searchHint: "Nach Name, MAC oder IP suchen",
+    connectionType: "Verbindungsart",
     historyReadout: /Download .* kB\/s/,
     layout: "Layout",
     historyRange: "Verlaufszeitraum",
@@ -123,6 +166,9 @@ for (const labels of [
     code: "fr",
     activity: "Activité réseau",
     online: "En ligne",
+    findClients: "Rechercher des appareils",
+    searchHint: "Rechercher par nom, MAC ou IP",
+    connectionType: "Type de connexion",
     historyReadout: /Débit descendant .* ko\/s/,
     layout: "Disposition",
     historyRange: "Période de l’historique",
@@ -175,6 +221,19 @@ for (const labels of [
     await expect(frame).toHaveClass("frame compact");
     const compact = await frame.boundingBox();
     expect(compact.x + compact.width).toBeLessThanOrEqual(390);
+    await card(page).getByRole("button", { name: labels.findClients }).click();
+    const directory = card(page).getByRole("dialog", {
+      name: labels.findClients,
+    });
+    await expect(
+      directory.getByRole("combobox", { name: labels.connectionType }),
+    ).toBeVisible();
+    const query = directory.getByRole("searchbox", { name: labels.searchHint });
+    await expect(query).toBeFocused();
+    await query.fill("fd00::10");
+    await expect(directory.locator(".directory-row")).toHaveCount(1);
+    await query.press("Escape");
+    await expect(directory).toHaveCount(0);
     if (process.env.REVIEW_TRANSLATIONS === "1") {
       await frame.screenshot({
         path: testInfo.outputPath("compact.png"),
@@ -279,7 +338,7 @@ test("localizes the editor and client actions using the Home Assistant language 
     "reported satellite connections",
   );
   await expect(card(page).locator(".topology-meta")).toContainText(
-    "1 Deco unit · 0 satellites",
+    "1/1 Deco units online",
   );
   await expect(card(page).locator(".bands")).toContainText("2.4 GHz");
   await expect(
