@@ -1,5 +1,5 @@
 /*
- * ha-tplink-card v3.1.0
+ * ha-tplink-card v3.2.0
  * Home Assistant Lovelace card for compatible tplink_deco integrations.
  * No external dependencies, no direct modem credentials/API calls.
  * MIT License - 2026
@@ -393,6 +393,49 @@
       "Die Geräte sind nach der von Deco gemeldeten Verbindungsart gruppiert.",
       "Les appareils sont regroupés selon le type de connexion indiqué par Deco.",
     ],
+    findClients: [
+      "Find clients",
+      "Clients zoeken",
+      "Geräte suchen",
+      "Rechercher des appareils",
+    ],
+    clientSearchHint: [
+      "Search by name, MAC or IP",
+      "Zoek op naam, MAC of IP",
+      "Nach Name, MAC oder IP suchen",
+      "Rechercher par nom, MAC ou IP",
+    ],
+    allDecos: ["All Decos", "Alle Deco’s", "Alle Deco-Geräte", "Tous les Deco"],
+    allConnections: [
+      "All connection types",
+      "Alle verbindingstypen",
+      "Alle Verbindungsarten",
+      "Tous les types de connexion",
+    ],
+    connectionType: [
+      "Connection type",
+      "Verbindingstype",
+      "Verbindungsart",
+      "Type de connexion",
+    ],
+    clientMatches: [
+      "{count} of {total} clients",
+      "{count} van {total} clients",
+      "{count} von {total} Geräten",
+      "{count} appareils sur {total}",
+    ],
+    noClientMatches: [
+      "No clients match these filters.",
+      "Geen clients gevonden met deze filters.",
+      "Keine Geräte entsprechen diesen Filtern.",
+      "Aucun appareil ne correspond à ces filtres.",
+    ],
+    clientAddressHint: [
+      "Addresses shown are the last values reported by Home Assistant.",
+      "Je ziet de laatst door Home Assistant gemelde adressen.",
+      "Angezeigt werden die zuletzt von Home Assistant gemeldeten Adressen.",
+      "Les adresses affichées sont les dernières signalées par Home Assistant.",
+    ],
     primaryNetwork: [
       "Main network",
       "Hoofdnetwerk",
@@ -538,11 +581,35 @@
       "Aktualisiert: {time}",
       "Mise à jour : {time}",
     ],
+    updatedNow: [
+      "Just updated",
+      "Zojuist bijgewerkt",
+      "Gerade aktualisiert",
+      "Mis à jour à l’instant",
+    ],
     noUpdate: [
       "Last update unknown",
       "Update onbekend",
       "Letzte Aktualisierung unbekannt",
       "Dernière mise à jour inconnue",
+    ],
+    dataStale: [
+      "Some data is at least 5 minutes old",
+      "Gegevens deels minstens 5 minuten oud",
+      "Daten teilweise mindestens 5 Minuten alt",
+      "Certaines données datent d’au moins 5 minutes",
+    ],
+    dataDisconnected: [
+      "Home Assistant disconnected",
+      "Verbinding met Home Assistant verbroken",
+      "Verbindung zu Home Assistant getrennt",
+      "Connexion à Home Assistant perdue",
+    ],
+    nodesOnline: [
+      "{online}/{total} Deco units online",
+      "{online}/{total} Deco’s online",
+      "{online}/{total} Deco-Geräte online",
+      "{online}/{total} Deco en ligne",
     ],
     subtitle: [
       "Live mesh network",
@@ -942,6 +1009,7 @@
     `${hours} ${hours === 1 ? t.hour : t.hours}`;
   const COMPACT_WIDTH = 590;
   const WIDE_WIDTH = 800;
+  const STALE_UPDATE_MS = 5 * 60_000;
   const VIEWS = ["auto", "compact", "expanded", "wide"];
   const DEFAULT_SECTIONS = [
     "topology",
@@ -1196,6 +1264,7 @@
       this._clientActionFeedback = new Map();
       this._wifiSwitchFeedback = new Map();
       this._clientRenameDialog = null;
+      this._clientDirectory = null;
       this._wifiDialog = null;
       this._wifiTimer = null;
       this._wifiOwner = {};
@@ -1209,6 +1278,8 @@
       this._cardWidth = 0;
       this._lastMarkup = "";
       this._renderQueued = false;
+      this._updateTimes = [];
+      this._freshnessTimer = null;
       this._resizeObserver =
         typeof ResizeObserver !== "undefined"
           ? new ResizeObserver((entries) => {
@@ -1237,6 +1308,10 @@
       );
     }
     connectedCallback() {
+      this._freshnessTimer = setInterval(
+        () => this._refreshUpdateMark(),
+        10_000,
+      );
       this._resizeObserver?.observe(this);
       this._ensureDecoIcon();
       this._watchRegistry();
@@ -1244,10 +1319,12 @@
       this._queueRender();
     }
     disconnectedCallback() {
+      clearInterval(this._freshnessTimer);
       this._resizeObserver?.disconnect();
       this._unwatchRegistry();
       this._clearDecoIcon();
       this._clientRenameDialog?.element.close();
+      this._clientDirectory?.element.close();
       this._wifiDialog?.element.close();
       this._clearReboot();
       clearTimeout(this._wifiTimer);
@@ -1257,7 +1334,10 @@
         throw new Error(
           message(this._ui.t.typeError, { type: `custom:${CARD_TYPE}` }),
         );
-      if (this._config.entry_id !== config.entry_id) this._clearReboot();
+      if (this._config.entry_id !== config.entry_id) {
+        this._clearReboot();
+        this._clientDirectory?.element.close();
+      }
       this._config = { ...config };
       this._localSections = null;
       this._historyKey = "";
@@ -1275,6 +1355,7 @@
         this._clientActionFeedback = new Map();
         this._wifiSwitchFeedback = new Map();
         this._clientRenameDialog?.element.close();
+        this._clientDirectory?.element.close();
         this._wifiDialog?.element.close();
       }
       if (connectionChanged) {
@@ -1282,7 +1363,10 @@
         this._registry = null;
         this._registryConnection = null;
       }
-      if (this._ui !== hassUi(value)) this._clientRenameDialog?.element.close();
+      if (this._ui !== hassUi(value)) {
+        this._clientRenameDialog?.element.close();
+        this._clientDirectory?.element.close();
+      }
       this._hass = value;
       this._watchRegistry();
       this._ensureRegistry(reconnected);
@@ -1571,6 +1655,12 @@
             id,
             registry,
             reportedMac: a.mac,
+            ip:
+              [a.ip, a.ip_address]
+                .find(
+                  (value) => typeof value === "string" && valid(value.trim()),
+                )
+                ?.trim() || null,
             name: a.ui_device_name || a.friendly_name || id,
             online: isOnline(s.state),
             mac: normalize(a.deco_mac),
@@ -2091,6 +2181,15 @@
           Promise.resolve().then(() =>
             this._content.querySelector(".detail-panel")?.focus(),
           );
+      } else if (a === "find-clients") {
+        this._openClientDirectory();
+      } else if (a === "client-deco") {
+        if (!this._clientDirectory) return;
+        this._clientDirectory.focusNode = true;
+        this._clientDirectory.element.close();
+        this._selectedNode = b.dataset.id;
+        this._showAllClients = false;
+        this._queueRender();
       } else if (a === "clear-node") {
         this._selectedNode = null;
         this._showAllClients = false;
@@ -2350,7 +2449,11 @@
           ? `<button type="button" class="tiny-btn mesh-manage" data-action="reboot-menu" aria-expanded="${this._rebootMenuOpen}" aria-controls="mesh-management">${ico("cog-outline", 16)} ${t.meshManagement}</button>`
           : "";
       const meshReboot = this._rebootMenuOpen ? controls : null;
-      const meta = `<div class="topology-meta">${ico("access-point-network", 17)} <span>${countLabel(nodes.length, t.unit, t.units)} · ${countLabel(satellites.length, t.satellite, t.satellites)}${!compact && satellites.length > 10 ? ` · ${esc(satellites.length - 10)} ${t.hiddenNodes}` : ""}</span>${manage}</div>${manage ? `<div id="mesh-management" class="mesh-management" ${meshReboot ? "" : "hidden"}>${meshReboot ? meshReboot.button + meshReboot.feedback : ""}</div>` : ""}`;
+      const onlineLabel = message(t.nodesOnline, {
+        online: nodes.filter((n) => n.online === true).length,
+        total: nodes.length,
+      });
+      const meta = `<div class="topology-meta">${ico("access-point-network", 17)} <span>${esc(onlineLabel)}${!compact && satellites.length > 10 ? ` · ${esc(satellites.length - 10)} ${t.hiddenNodes}` : ""}</span>${manage}</div>${manage ? `<div id="mesh-management" class="mesh-management" ${meshReboot ? "" : "hidden"}>${meshReboot ? meshReboot.button + meshReboot.feedback : ""}</div>` : ""}`;
       const desktopSlots = [
         [175, 138],
         [815, 126],
@@ -2366,27 +2469,27 @@
       const satelliteSlots = compact
         ? satellites.map((_, i) => [
             i % 2 === 0 ? (i === satellites.length - 1 ? 500 : 250) : 750,
-            181 + Math.floor(i / 2) * 97,
+            167 + Math.floor(i / 2) * 101,
           ])
         : desktopSlots.slice(0, satellites.length);
       const positions = [
         {
           n: master,
           x: compact ? 500 : 495,
-          y: compact ? 79 : 207,
+          y: compact ? 73 : 207,
           root: true,
         },
         ...satelliteSlots.map(([x, y], i) => ({ n: satellites[i], x, y })),
       ];
       const w = 1000,
-        h = compact ? positions.at(-1).y + 51 : 380;
+        h = compact ? positions.at(-1).y + 48 : 380;
       const lines = positions
         .filter((p) => !p.root)
         .map((p) => {
           const m = positions.find((q) => q.n === parents.get(p.n));
           if (!m) return "";
           if (compact && m.root)
-            return `<path d="M${m.x} ${m.y} V${p.y - 52} H${p.x} V${p.y}" class="link-path"/>`;
+            return `<path d="M${m.x} ${m.y} V121 H${p.x} V${p.y}" class="link-path"/>`;
           const midX = (m.x + p.x) / 2,
             midY = (m.y + p.y) / 2 - 20;
           return `<path d="M${m.x} ${m.y} Q${midX} ${midY} ${p.x} ${p.y}" class="link-path"/>`;
@@ -2404,7 +2507,7 @@
       const canvas = compact
         ? `class="mesh-canvas mesh-canvas-compact" style="height:${h}px"`
         : 'class="mesh-canvas"';
-      const internetLine = compact ? "M500 0 V79" : "M495 0 V157";
+      const internetLine = compact ? "M500 0 V73" : "M495 0 V157";
       return `<div class="topology">${meta}<div ${canvas}><div class="waves"></div><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><path d="${internetLine}" class="internet-path"/>${lines}</svg><div class="internet-node">${internet}</div>${cards}</div><div class="topology-note">${t.topologyNote}</div></div>`;
     }
     _nodeDetails(d) {
@@ -2436,34 +2539,220 @@
       const { t, field } = this._ui;
       return `<section class="panel"><div class="section-head"><h3>${ico("access-point-network", 19)} ${t.nodeStatus}</h3><small>${t.cpuPerNode}</small></div><div class="node-table"><div class="node-table-head"><span>Deco</span><span>${t.clients}</span><span>CPU</span><span>RAM</span><span>${t.backhaul}</span></div>${d.nodes.map((n) => `<button type="button" class="node-table-row" data-action="node" data-id="${esc(n.id)}"><span class="name-cell"><i class="dot ${n.online === true ? "on" : n.online === false ? "off" : ""}"></i>${esc(n.name)}</span><span>${n.clientsCount == null ? "—" : esc(n.clientsCount)}</span><span>${field(n.cpu, t.percent)}</span><span>${field(n.memory, t.percent)}</span><span>${esc(n.master ? t.main : n.connection)}</span></button>`).join("")}</div></section>`;
     }
+    _clientActions(client) {
+      const { t } = this._ui;
+      const feedback = this._clientActionFeedback.get(client.key);
+      const details = feedback?.reason || t[feedback?.reasonKey];
+      const feedbackText = feedback
+        ? [t[feedback.message], details].filter(Boolean).join(" ")
+        : "";
+      const actions = [];
+      if (client.canBlock)
+        actions.push(["block-client", t.block], ["unblock-client", t.unblock]);
+      if (client.canRename) actions.push(["rename-client", t.rename]);
+      const buttons = actions
+        .map(
+          ([action, label]) =>
+            `<button type="button" class="tiny-btn" data-action="${action}" data-id="${esc(client.id)}" data-entry="${esc(client.entry)}" data-mac="${esc(client.mac)}" aria-label="${label}: ${esc(client.name)}" ${feedback?.pending ? "disabled" : ""}>${label}</button>`,
+        )
+        .join("");
+      return `<div class="client-control-actions">${buttons}</div><span class="client-control-feedback${feedback?.error ? " action-error" : ""}" role="${feedback?.error ? "alert" : "status"}">${esc(feedbackText)}</span>`;
+    }
     _clientControlsPanel(targets) {
       const { t, locale } = this._ui;
       if (!targets.length) return "";
-      const rows = targets
+      const rows = [...targets]
         .sort((a, b) => String(a.name).localeCompare(String(b.name), locale))
-        .map((client) => {
-          const feedback = this._clientActionFeedback.get(client.key);
-          const details = feedback?.reason || t[feedback?.reasonKey];
-          const feedbackText = feedback
-            ? [t[feedback.message], details].filter(Boolean).join(" ")
-            : "";
-          const actions = [];
-          if (client.canBlock)
-            actions.push(
-              ["block-client", t.block],
-              ["unblock-client", t.unblock],
-            );
-          if (client.canRename) actions.push(["rename-client", t.rename]);
-          const buttons = actions
-            .map(
-              ([action, label]) =>
-                `<button type="button" class="tiny-btn" data-action="${action}" data-id="${esc(client.id)}" data-entry="${esc(client.entry)}" data-mac="${esc(client.mac)}" aria-label="${label}: ${esc(client.name)}" ${feedback?.pending ? "disabled" : ""}>${label}</button>`,
-            )
-            .join("");
-          return `<li class="client-control-row"><b>${esc(client.name)}</b><div class="client-control-actions">${buttons}</div><span class="client-control-feedback${feedback?.error ? " action-error" : ""}" role="${feedback?.error ? "alert" : "status"}">${esc(feedbackText)}</span></li>`;
-        })
+        .map(
+          (client) =>
+            `<li class="client-control-row"><b>${esc(client.name)}</b>${this._clientActions(client)}</li>`,
+        )
         .join("");
       return `<section class="panel client-controls"><div class="section-head"><h3>${ico("lock", 17)} ${t.controls}</h3></div><ul class="client-control-list">${rows}</ul></section>`;
+    }
+    _openClientDirectory() {
+      const data = this._data();
+      if (
+        this._clientDirectory ||
+        !data.registryAvailable ||
+        data.entries.multiple ||
+        !data.clients.length
+      )
+        return;
+      const { t, language } = this._ui;
+      const element = document.createElement("dialog");
+      element.className = "client-directory";
+      element.lang = language;
+      element.setAttribute("aria-labelledby", "client-directory-title");
+      element.innerHTML = `<div class="section-head">
+        <h3 id="client-directory-title">${ico("devices", 20)} ${t.findClients}</h3>
+        <button type="button" class="tiny-btn detail-icon" aria-label="${t.close}">${ico("close", 18)}</button>
+      </div>
+      <label class="directory-query">${t.clientSearchHint}<input type="search" autofocus></label>
+      <div class="directory-filters">
+        <label><span id="directory-deco-label">Deco</span><select name="deco" aria-labelledby="directory-deco-label"></select></label>
+        <label><span id="directory-connection-label">${t.connectionType}</span><select name="connection" aria-labelledby="directory-connection-label"></select></label>
+      </div>
+      <p class="directory-count" role="status"></p>
+      <ul class="directory-results"></ul>
+      <small class="directory-hint">${t.clientAddressHint}</small>`;
+      const dialog = {
+        element,
+        entry: data.entries.selected,
+        input: element.querySelector("input"),
+        deco: element.querySelector('[name="deco"]'),
+        connection: element.querySelector('[name="connection"]'),
+        count: element.querySelector(".directory-count"),
+        results: element.querySelector(".directory-results"),
+        focusNode: false,
+      };
+      this._clientDirectory = dialog;
+      const filter = () => {
+        dialog.results.scrollTop = 0;
+        this._renderClientDirectory(dialog.data, dialog.targets);
+      };
+      dialog.input.addEventListener("input", filter);
+      dialog.deco.addEventListener("change", filter);
+      dialog.connection.addEventListener("change", filter);
+      element
+        .querySelector("button")
+        .addEventListener("click", () => element.close());
+      element.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || event.isComposing) return;
+        event.preventDefault();
+        element.close();
+      });
+      element.addEventListener("close", () => {
+        element.remove();
+        if (this._clientDirectory !== dialog) return;
+        this._clientDirectory = null;
+        this._content
+          .querySelector(
+            dialog.focusNode ? ".detail-panel" : '[data-action="find-clients"]',
+          )
+          ?.focus({ preventScroll: !dialog.focusNode });
+      });
+      this.shadowRoot.append(element);
+      this._renderClientDirectory(data, this._clientActionTargets(data));
+      element.showModal();
+    }
+    _renderClientDirectory(data, targets) {
+      const dialog = this._clientDirectory;
+      if (!dialog) return;
+      if (
+        !data.registryAvailable ||
+        data.entries.multiple ||
+        data.entries.selected !== dialog.entry
+      ) {
+        dialog.element.close();
+        return;
+      }
+      dialog.data = data;
+      dialog.targets = targets;
+      const { t, locale } = this._ui;
+      const setOptions = (select, all, options) => {
+        const markup = [["", all], ...options]
+          .map(
+            ([value, name]) =>
+              `<option value="${esc(value)}">${esc(name)}</option>`,
+          )
+          .join("");
+        if (select.dataset.options === markup) return;
+        const selected = select.value;
+        select.innerHTML = markup;
+        select.dataset.options = markup;
+        if (options.some(([value]) => value === selected))
+          select.value = selected;
+      };
+      setOptions(
+        dialog.deco,
+        t.allDecos,
+        data.nodes.map((node) => [node.id, node.name]),
+      );
+      const types = [
+        ...new Set(
+          data.clients.map((client) =>
+            client.type === "—" ? t.unknown : client.type,
+          ),
+        ),
+      ];
+      types.sort((a, b) => a.localeCompare(b, locale));
+      setOptions(
+        dialog.connection,
+        t.allConnections,
+        types.map((type) => [type, type]),
+      );
+      const query = normalize(dialog.input.value);
+      const macQuery = query.replace(/[:.-]/g, "");
+      const searchMac = /^[0-9a-f]{2,12}$/.test(macQuery);
+      const actionsById = new Map(targets.map((target) => [target.id, target]));
+      const nodes = data.nodes.map((node) => ({
+        node,
+        mac: normalizeClientMac(node.mac),
+        name: normalize(node.reportedName),
+      }));
+      const rows = [];
+      const clients = [...data.clients].sort(
+        (a, b) =>
+          Number(b.online === true) - Number(a.online === true) ||
+          String(a.name).localeCompare(String(b.name), locale),
+      );
+      for (const client of clients) {
+        const type = client.type === "—" ? t.unknown : client.type;
+        if (dialog.connection.value && dialog.connection.value !== type)
+          continue;
+        const parentMac = normalizeClientMac(client.mac);
+        const parentName = normalize(client.decoName);
+        const linked = nodes.filter((node) =>
+          client.mac
+            ? parentMac && parentMac === node.mac
+            : parentName && parentName === node.name,
+        );
+        const deco = linked.length === 1 ? linked[0].node : null;
+        if (dialog.deco.value && dialog.deco.value !== deco?.id) continue;
+        const mac = normalizeClientMac(
+          client.reportedMac ?? client.registry?.unique_id,
+        );
+        if (
+          query &&
+          ![client.name, client.ip, mac].some((value) =>
+            normalize(value).includes(query),
+          ) &&
+          !(searchMac && normalize(mac).replace(/:/g, "").includes(macQuery))
+        )
+          continue;
+        const target = actionsById.get(client.id);
+        rows.push(`<li class="directory-row">
+          <div class="directory-row-head"><b>${esc(client.name)}</b>${this._statusPill(client.online)}</div>
+          <div class="directory-network"><span>${esc(type)}</span>${deco ? `<button type="button" class="tiny-btn directory-deco" data-action="client-deco" data-client="${esc(client.id)}" data-id="${esc(deco.id)}" aria-label="${esc(message(t.nodeDetails, { name: deco.name }))}">${esc(deco.name)}</button>` : ""}</div>
+          <dl class="directory-addresses"><div><dt>MAC</dt><dd>${esc(mac || "—")}</dd></div><div><dt>IP</dt><dd>${esc(client.ip || "—")}</dd></div></dl>
+          ${target ? this._clientActions(target) : ""}
+        </li>`);
+      }
+      const count = message(t.clientMatches, {
+        count: rows.length,
+        total: clients.length,
+      });
+      if (dialog.count.textContent !== count) dialog.count.textContent = count;
+      const markup =
+        rows.join("") ||
+        `<li class="directory-empty">${t.noClientMatches}</li>`;
+      if (dialog.resultsMarkup === markup) return;
+      dialog.resultsMarkup = markup;
+      const active = this.shadowRoot.activeElement;
+      const focus = dialog.results.contains(active) ? active.dataset : null;
+      const scrollTop = dialog.results.scrollTop;
+      dialog.results.innerHTML = markup;
+      dialog.results.scrollTop = scrollTop;
+      if (focus)
+        [...dialog.results.querySelectorAll("button")]
+          .find(
+            (button) =>
+              button.dataset.action === focus.action &&
+              button.dataset.id === focus.id &&
+              button.dataset.client === focus.client,
+          )
+          ?.focus({ preventScroll: true });
     }
     _clientsPanel(d) {
       const { t, isSingular } = this._ui;
@@ -2485,7 +2774,11 @@
             `<div>${ico(icon, 16)} ${label} <strong>${d.clients.length ? counts.get(label) : "—"}</strong></div>`,
         )
         .join("");
-      return `<section class="panel"><div class="section-head"><h3>${ico("devices", 19)} ${t.clientActivity}</h3></div><div class="clients-big">${d.clientCount == null ? "—" : esc(d.clientCount)} <span>${isSingular(d.clientCount) ? t.connectedSingle : t.connectedCount}</span></div><div class="bands">${bands}</div><small class="hint">${t.clientHint}</small></section>`;
+      const find =
+        d.registryAvailable && !d.entries.multiple && d.clients.length
+          ? `<button type="button" class="tiny-btn directory-open" data-action="find-clients" aria-haspopup="dialog">${ico("magnify", 16)} ${t.findClients}</button>`
+          : "";
+      return `<section class="panel"><div class="section-head"><h3>${ico("devices", 19)} ${t.clientActivity}</h3>${find}</div><div class="clients-big">${d.clientCount == null ? "—" : esc(d.clientCount)} <span>${isSingular(d.clientCount) ? t.connectedSingle : t.connectedCount}</span></div><div class="bands">${bands}</div><small class="hint">${t.clientHint}</small></section>`;
     }
     _wifiControlsSupported() {
       return (
@@ -3132,12 +3425,41 @@
         )
         .join("")}</div><small class="hint">${t.widgetsHint}</small></section>`;
     }
+    _refreshUpdateMark() {
+      const mark = this._content.querySelector?.(".update-mark");
+      if (!mark) return;
+      const { t, timeLabel, locale } = this._ui;
+      const oldest = Math.min(...this._updateTimes);
+      const age = Math.max(0, Date.now() - oldest);
+      const disconnected = this._hass.connected === false;
+      const stale = Number.isFinite(oldest) && age >= STALE_UPDATE_MS;
+      let label = t.noUpdate;
+      if (Number.isFinite(oldest) && age < 10_000) label = t.updatedNow;
+      else if (Number.isFinite(oldest)) {
+        const unit = age < 60_000 ? "second" : "minute";
+        const amount = Math.floor(age / (unit === "second" ? 10_000 : 60_000));
+        const relative = new Intl.RelativeTimeFormat(locale, {
+          numeric: "auto",
+          style: "short",
+        });
+        label = message(t.updated, {
+          time: relative.format(-amount * (unit === "second" ? 10 : 1), unit),
+        });
+      }
+      if (disconnected) label = t.dataDisconnected;
+      else if (stale) label = t.dataStale;
+      mark.dataset.state = disconnected || stale ? "warning" : "normal";
+      mark.title = Number.isFinite(oldest) ? timeLabel(oldest) : "";
+      const caption = mark.querySelector("span");
+      if (caption.textContent !== label) caption.textContent = label;
+    }
     _render() {
       if (!this._hass) return;
-      const { t, field, duration, timeLabel } = this._ui;
+      const { t, field, duration } = this._ui;
       const d = this._data();
       this._renderWifiMonitor(d.wifiMonitor);
       const clientTargets = this._clientActionTargets(d);
+      this._renderClientDirectory(d, clientTargets);
       const renameDialog = this._clientRenameDialog;
       if (
         renameDialog?.element.open &&
@@ -3179,30 +3501,29 @@
         const api = section("api", this._apiPanel(d));
         const diagnostics =
           nodes || api
-            ? `<details class="diagnostics"><summary>${ico("wrench", 18)} <span>${t.technicalDiagnostics}</span>${ico("chevron-down", 18)}</summary><div class="diagnostics-body">${nodes}${api}</div></details>`
+            ? `<details class="diagnostics"><summary>${ico("wrench", 18)} <span>${t.technicalDiagnostics}</span>${ico("chevron-down", 18)}</summary><div class="diagnostics-body">${health}${nodes}${api}</div></details>`
             : "";
-        const overview = topology + traffic;
+        const side = details || wifi + clients;
+        const extras = details ? wifi + clients : "";
+        const overview =
+          topology && side
+            ? `<div class="mesh-columns">${topology}<div class="mesh-side">${side}</div></div>`
+            : topology +
+              (details ||
+                (side && `<div class="mesh-secondary">${side}</div>`));
         const dashboard =
-          layout === "wide" && overview
-            ? `<div class="mesh-columns">
-              <div>${overview}</div>
-              <div>${health}${details}<div class="mesh-secondary">${wifi}${clients}</div>${clientControls}</div>
-            </div>`
-            : `${topology}${details}${health}<div class="lower-grid">${traffic}${wifi}${clients}</div>${clientControls}`;
+          layout === "wide"
+            ? `${overview}${traffic}${extras ? `<div class="mesh-secondary">${extras}</div>` : ""}${clientControls}`
+            : `${topology}${details}<div class="lower-grid">${traffic}${wifi}${clients}</div>${clientControls}`;
         body = dashboard + diagnostics;
       }
-      const lastUpdate = Math.max(
-        ...[d.decoUpdate, d.clientUpdate]
-          .map((value) => Date.parse(value))
-          .filter(Number.isFinite),
-      );
-      const updateLabel = Number.isFinite(lastUpdate)
-        ? message(t.updated, { time: timeLabel(lastUpdate) })
-        : t.noUpdate;
+      this._updateTimes = [d.decoUpdate, d.clientUpdate]
+        .map((value) => Date.parse(value))
+        .filter(Number.isFinite);
       const icon = this._decoIcon?.url
         ? `<img src="${esc(this._decoIcon.url)}" width="34" height="34" alt="">`
         : ico("access-point-network", 27);
-      const markup = `<style>${STYLE}</style><ha-card lang="${this._ui.language}" class="frame ${layout}"><div class="aura"></div><div class="header"><div class="logo">${icon}</div><div class="head-title"><h2>${esc(this._config.title || CARD_NAME)}</h2><p>${t.subtitle}</p></div><div class="header-actions"><span class="update-mark">${ico("refresh", 14)} ${esc(updateLabel)}</span><button type="button" data-action="toggle-expand" aria-expanded="${this._expanded}" title="${t.chooseSections}">${ico("tune-variant", 18)}<span class="action-label"> ${t.widgets}</span></button></div></div>${topInfo}<div class="summary">${this._metric("Internet", d.internet === true ? t.online : d.internet === false ? t.offline : t.unknown, "earth")}${this._metric(t.connected, d.clientCount == null ? "—" : d.clientCount, "devices")}${this._metric(t.download, field(d.down, ` ${t.trafficUnit}`), "arrow-down-bold")}${this._metric(t.upload, field(d.up, ` ${t.trafficUnit}`), "arrow-up-bold")}</div>${this._expanded ? this._sectionChoices() : ""}${body}<div class="footer"><span>${this._statusPill(d.polling, t.pollingOn, t.pollingOff)}</span><span>${esc(CARD_NAME)}</span></div></ha-card>`;
+      const markup = `<style>${STYLE}</style><ha-card lang="${this._ui.language}" class="frame ${layout}"><div class="aura"></div><div class="header"><div class="logo">${icon}</div><div class="head-title"><h2>${esc(this._config.title || CARD_NAME)}</h2><p>${t.subtitle}</p></div><div class="header-actions"><span class="update-mark">${ico("refresh", 14)}<span></span></span><button type="button" data-action="toggle-expand" aria-expanded="${this._expanded}" title="${t.chooseSections}">${ico("tune-variant", 18)}<span class="action-label"> ${t.widgets}</span></button></div></div>${topInfo}<div class="summary">${this._metric("Internet", d.internet === true ? t.online : d.internet === false ? t.offline : t.unknown, "earth")}${this._metric(t.connected, d.clientCount == null ? "—" : d.clientCount, "devices")}${this._metric(t.download, field(d.down, ` ${t.trafficUnit}`), "arrow-down-bold")}${this._metric(t.upload, field(d.up, ` ${t.trafficUnit}`), "arrow-up-bold")}</div>${this._expanded ? this._sectionChoices() : ""}${body}<div class="footer"><span>${this._statusPill(d.polling, t.pollingOn, t.pollingOff)}</span><span>${esc(CARD_NAME)}</span></div></ha-card>`;
       if (this._lastMarkup !== markup) {
         this._lastMarkup = markup;
         const activeElement = this.shadowRoot.activeElement;
@@ -3273,6 +3594,7 @@
             .find((control) => control.dataset.entity === wifiSwitchFocus)
             ?.focus({ preventScroll: true });
       }
+      this._refreshUpdateMark();
     }
   }
   const STYLE = `
@@ -3325,6 +3647,31 @@
     .client-rename-dialog p:empty{display:none}
     .client-rename-error{color:#ffad9d}
     .client-rename-dialog .client-control-actions{justify-content:flex-end}
+    .directory-open{flex:none;padding:5px 8px;min-height:34px;font-size:11px}
+    .compact .directory-open{min-height:40px}
+    .client-directory{width:min(660px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:16px;color:#eaf6ff;background:#0b2535;border:1px solid #42848e;border-radius:16px;box-shadow:0 20px 70px #0008;overflow:auto;overscroll-behavior:contain}
+    .client-directory::backdrop{background:#06131bbc}
+    .client-directory[open]{display:flex;flex-direction:column;gap:10px}
+    .client-directory .section-head{display:flex;align-items:center;margin:0}
+    .client-directory h3{display:flex;align-items:center;gap:8px;margin:0;font-size:17px}
+    .client-directory h3 ha-icon{color:var(--teal)}
+    .client-directory label{display:grid;min-width:0;gap:4px;color:#b9d8e2;font-size:12px}
+    .client-directory :is(input,select){width:100%;min-height:40px;padding:8px 10px;color:#eaf6ff;background:#071c2b;border:1px solid #42848e;border-radius:8px;font:inherit;font-size:16px;color-scheme:dark}
+    .client-directory :is(button,input,select):focus-visible{outline:2px solid #b7fff6;outline-offset:2px}
+    .directory-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+    .directory-count,.directory-hint{margin:0;color:#b9d8e2;font-size:11px}
+    .directory-results{min-height:3rem;padding:0 4px 0 0;margin:0;overflow:auto;overscroll-behavior:contain;display:grid;gap:7px;list-style:none}
+    .directory-row{padding:10px 12px;border:1px solid #2e606a;border-radius:10px;background:#092130;overflow-wrap:anywhere}
+    .directory-row-head,.directory-network{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .directory-row-head{font-size:14px}
+    .directory-network{color:#b9d8e2;font-size:12px;margin:5px 0}
+    .directory-deco{max-width:65%;min-height:32px;text-align:right;font-size:12px}
+    .directory-addresses{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 0;font-size:12px}
+    .directory-addresses dt{color:#a7c7d7;font-size:10px}
+    .directory-addresses dd{margin:2px 0 0;font-family:ui-monospace,monospace;user-select:text}
+    .directory-row .client-control-actions{justify-content:flex-start;margin-top:8px}
+    .directory-empty{padding:12px 0;color:#b9d8e2}
+    @media(max-width:440px){.client-directory{padding:12px}.client-directory button{min-height:40px}.directory-addresses{grid-template-columns:1fr}}
     .wifi-monitor-links,.wifi-lab-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
     .wifi-monitor-links{align-items:center}.wifi-selected-mesh{font-size:11px;color:#a9c9d4;overflow-wrap:anywhere;min-width:0}.wifi-selected-mesh b{color:#e6ffff}
     .wifi-switch{display:flex;flex:none;align-items:center;gap:6px;min-height:32px;padding:3px 2px;border:0;background:none;color:#bed5df;font-size:10px}
@@ -3415,18 +3762,26 @@
     .wifi-band-comparison small{display:block;color:#9fd5d1}
     @media(max-width:620px){.wifi-lab-grid{grid-template-columns:1fr}.wifi-ruler{height:52px}.wifi-advice-ring{margin:0 0 10px;width:44px;height:44px}}
     @media(prefers-reduced-motion:reduce){.wifi-sweep,.wifi-advice-ring:is([data-state="scanning"],[data-state="optimizing"])::after{display:none;animation:none}}
-    .mesh-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:12px}
-    .mesh-columns>div{display:grid;gap:10px;min-width:0}
-    .mesh-columns .topology,.mesh-columns .detail-panel,.mesh-columns .health-strip{margin:0}
+    .mesh-columns{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(254px,1fr);align-items:start;gap:12px;margin-bottom:12px}
+    .mesh-side{display:grid;gap:12px;min-width:0}
+    .mesh-columns .topology,.mesh-side .detail-panel{margin:0}
     .mesh-columns .mesh-canvas{height:300px}
     .mesh-columns .node{min-height:85px}
-    .mesh-columns .node.root{min-height:98px}
-    .mesh-columns .chart-svg{height:108px}
-    .mesh-columns .traffic-panel .empty-small{min-height:65px}
-    .mesh-columns .health-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
-    .mesh-columns .health-strip .metric{min-height:54px}
-    .mesh-secondary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:10px}
-    .mesh-secondary:empty{display:none}
+    .mesh-columns .node.root{min-height:106px}
+    .mesh-side .detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .mesh-side .detail-grid b{white-space:normal;overflow-wrap:anywhere}
+    .mesh-side .clients-big{display:none}
+    .mesh-side .bands{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin:0}
+    .mesh-side .bands div{overflow-wrap:anywhere}
+    .wide .traffic-panel .chart-svg{height:150px}
+    .wide .traffic-panel .empty-small{min-height:65px}
+    .mesh-secondary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:12px;margin-top:12px}
+    .diagnostics-body .health-strip{grid-column:1/-1;margin:0}
+    .update-mark[data-state="warning"]{color:#ffd28a}
+    .compact .header{display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:9px;row-gap:4px}
+    .compact .header-actions{display:contents}
+    .compact .header-actions button{grid-area:1/3;min-height:40px;min-width:40px}
+    .compact .update-mark{grid-area:2/2/3/4;max-width:none}
     .node{width:min(158px,29%)}
     .node.root{width:min(181px,31%)}
     .compact .node{width:min(126px,29%)}
@@ -3588,5 +3943,5 @@
       },
       preview: true,
     });
-  console.info(`%c ${CARD_NAME} v3.1.0 `, "background:#008a80;color:white;");
+  console.info(`%c ${CARD_NAME} v3.2.0 `, "background:#008a80;color:white;");
 })();

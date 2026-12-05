@@ -276,9 +276,18 @@ for (const [name, viewport] of [
       ).toBeVisible();
       const diagnostics = mesh.locator(".diagnostics");
       const diagnosticToggle = diagnostics.locator("summary");
-      await expect(mesh.locator(".health-strip")).toContainText("6,1 s");
+      await expect(diagnostics.locator(".health-strip")).toContainText("6,1 s");
+      await expect(diagnostics.locator(".health-strip")).not.toBeVisible();
       await expect(diagnostics.locator(".api-panel")).not.toBeVisible();
-      await expect(mesh.locator(".update-mark")).toContainText("Bijgewerkt");
+      await expect(mesh.locator(".update-mark")).toContainText(/bijgewerkt/i);
+      await expect(mesh.locator(".topology-meta")).toContainText("4/4");
+      if (name === "desktop") {
+        await expect(mesh.locator(".mesh-side .wifi-row")).toHaveCount(3);
+        const chartBounds = await mesh.locator(".traffic-panel").boundingBox();
+        const meshBounds = await mesh.locator(".mesh-columns").boundingBox();
+        expect(chartBounds.width).toBeCloseTo(meshBounds.width, 0);
+        expect(chartBounds.y).toBeGreaterThan(meshBounds.y + meshBounds.height);
+      }
 
       const plot = mesh.locator(".chart-plot");
       if (name === "mobile") await plot.tap();
@@ -309,10 +318,12 @@ for (const [name, viewport] of [
       if (name === "mobile") await expect(mainDeco).toBeFocused();
       const details = mesh.locator(".detail-panel");
       await expect(details).toBeVisible();
-      const preceding = await details.evaluate(
-        (element) => element.previousElementSibling.className,
-      );
-      expect(preceding).toBe(name === "desktop" ? "health-strip" : "topology");
+      if (name === "desktop") {
+        await expect(mesh.locator(".mesh-side .detail-panel")).toBeVisible();
+        await expect(mesh.locator(".mesh-secondary .wifi-row")).toHaveCount(3);
+      } else {
+        await expect(mesh.locator(".topology + .detail-panel")).toBeVisible();
+      }
       await details.getByRole("button", { name: "+2 meer" }).click();
       await expect(details.locator(".client-chip")).toHaveCount(14);
       await details.getByRole("button", { name: "Minder tonen" }).click();
@@ -329,6 +340,83 @@ for (const [name, viewport] of [
     });
   });
 }
+
+test("searches clients by name, MAC or IP and filters by Deco and connection on mobile", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.goto("/demo/");
+  const mesh = card(page);
+  const opener = mesh.getByRole("button", { name: "Clients zoeken" });
+  await opener.click();
+  const dialog = mesh.getByRole("dialog", { name: "Clients zoeken" });
+  const input = dialog.getByRole("searchbox");
+  await expect(input).toBeFocused();
+  await expect(dialog.getByRole("status")).toHaveText("28 van 28 clients");
+  const rows = dialog.locator(".directory-row");
+  await input.fill("026677889900");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("02:66:77:88:99:00");
+  await expect(rows).toContainText("fd00::10");
+  await input.fill("192.0.2.37");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Apparaat 28");
+  await input.fill("apparaat 28");
+  await dialog
+    .getByRole("combobox", { name: "Deco", exact: true })
+    .selectOption({ label: "Slaapkamer" });
+  await dialog.getByLabel("Verbindingstype").selectOption({ label: "5 GHz" });
+  await expect(rows).toHaveCount(0);
+  await expect(dialog.getByRole("status")).toHaveText("0 van 28 clients");
+  await dialog
+    .getByLabel("Verbindingstype")
+    .selectOption({ label: "Ethernet" });
+  await expect(rows).toHaveCount(1);
+  await dialog.getByRole("button", { name: "Details van Slaapkamer" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(mesh.locator(".detail-panel")).toBeFocused();
+  await opener.click();
+  await dialog.getByRole("searchbox").press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});
+
+test("warns when any known update becomes old without changing reported mesh status", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.goto("/demo/");
+  const mesh = card(page);
+  const mark = mesh.locator(".update-mark");
+  await expect(mark).toContainText(/bijgewerkt/i);
+  const node = mesh.locator(".node.root");
+  await node.focus();
+  await page.clock.fastForward(310_000);
+  await expect(mark).toHaveAttribute("data-state", "warning");
+  await expect(mark).toContainText("5 minuten");
+  await expect(mesh.locator(".topology-meta")).toContainText("4/4");
+  await expect(node).toBeFocused();
+  await mesh.evaluate((element) => {
+    element.hass = { ...element._hass, connected: false };
+  });
+  await expect(mark).toContainText("Verbinding met Home Assistant verbroken");
+  await mesh.evaluate((element) => {
+    const hass = element._hass;
+    element.hass = {
+      ...hass,
+      connected: true,
+      states: {
+        ...hass.states,
+        "sensor.updated": {
+          ...hass.states["sensor.updated"],
+          state: new Date().toISOString(),
+        },
+      },
+    };
+  });
+  await expect(mark).toHaveAttribute("data-state", "normal");
+  await expect(mark).toContainText(/bijgewerkt/i);
+});
 
 test("draws only unambiguous reported Deco links", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
