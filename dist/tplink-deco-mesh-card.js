@@ -1,5 +1,5 @@
 /*
- * ha-tplink-card v3.2.0
+ * ha-tplink-card v3.3.0
  * Home Assistant Lovelace card for compatible tplink_deco integrations.
  * No external dependencies, no direct modem credentials/API calls.
  * MIT License - 2026
@@ -30,6 +30,8 @@
   const CARD_TYPE = "tplink-deco-mesh-card";
   const CARD_NAME = "ha-tplink-card";
   const DECO_DOMAIN = "tplink_deco";
+  const MESH_HEALTH_ACTION = "check_mesh_health";
+  const MESH_HEALTH_SENSOR_KEY = "mesh_health_last_check";
   const CLIENT_BLOCK_ACTION = "set_client_blocked";
   const CLIENT_RENAME_ACTION = "rename_client";
   const CLIENT_NAME_MAX_BYTES = 32;
@@ -929,6 +931,109 @@
       "Kein Ausgangswert vorhanden",
       "Aucune valeur de référence",
     ],
+    meshHealth: [
+      "Mesh health check",
+      "Meshcontrole",
+      "Mesh-Prüfung",
+      "Test du réseau maillé",
+    ],
+    showMeshHealth: [
+      "Show mesh health check",
+      "Meshcontrole tonen",
+      "Mesh-Prüfung anzeigen",
+      "Afficher le test du réseau maillé",
+    ],
+    runMeshHealth: [
+      "Check mesh",
+      "Mesh controleren",
+      "Mesh prüfen",
+      "Tester le réseau",
+    ],
+    meshHealthChecking: [
+      "Checking the mesh…",
+      "Mesh wordt gecontroleerd…",
+      "Mesh wird geprüft…",
+      "Test du réseau en cours…",
+    ],
+    meshHealthRunning: [
+      "A check is already running.",
+      "Er loopt al een controle.",
+      "Eine Prüfung läuft bereits.",
+      "Un test est déjà en cours.",
+    ],
+    meshHealthFailed: [
+      "Could not complete the mesh check.",
+      "De meshcontrole kon niet worden uitgevoerd.",
+      "Die Mesh-Prüfung konnte nicht abgeschlossen werden.",
+      "Le test du réseau maillé n’a pas pu aboutir.",
+    ],
+    meshHealthEmpty: [
+      "No check result available yet.",
+      "Er is nog geen resultaat beschikbaar.",
+      "Es liegt noch kein Prüfergebnis vor.",
+      "Aucun résultat disponible pour le moment.",
+    ],
+    meshHealthNoNodes: [
+      "No Deco units were available to check.",
+      "Er waren geen Deco’s beschikbaar om te controleren.",
+      "Es waren keine Deco-Geräte für die Prüfung verfügbar.",
+      "Aucun Deco n’était disponible pour le test.",
+    ],
+    meshHealthLast: [
+      "Last check {time}",
+      "Laatste controle {time}",
+      "Letzte Prüfung {time}",
+      "Dernier test {time}",
+    ],
+    meshHealthCount: [
+      "{responding}/{total} Deco units replied",
+      "{responding}/{total} Deco’s antwoorden",
+      "{responding}/{total} Deco-Geräte haben geantwortet",
+      "{responding}/{total} Deco ont répondu",
+    ],
+    meshHealthConnection: [
+      "Last reported link",
+      "Laatst gemelde verbinding",
+      "Zuletzt gemeldete Verbindung",
+      "Dernière liaison signalée",
+    ],
+    meshHealthLinkShort: ["Link", "Verbinding", "Verbindung", "Liaison"],
+    meshHealthReplies: [
+      "Ping replies",
+      "Pingantwoorden",
+      "Ping-Antworten",
+      "Réponses au ping",
+    ],
+    meshHealthLatency: [
+      "Avg. latency",
+      "Gem. reactietijd",
+      "Ø Antwortzeit",
+      "Latence moy.",
+    ],
+    meshHealthNoReply: [
+      "No reply",
+      "Geen antwoord",
+      "Keine Antwort",
+      "Aucune réponse",
+    ],
+    meshHealthNoAddress: [
+      "No IP address",
+      "Geen IP-adres",
+      "Keine IP-Adresse",
+      "Aucune adresse IP",
+    ],
+    meshHealthProbeUnavailable: [
+      "Ping unavailable",
+      "Ping niet beschikbaar",
+      "Ping nicht verfügbar",
+      "Ping indisponible",
+    ],
+    meshHealthHint: [
+      "Latency is the round-trip time from Home Assistant. The listed connections are reported by Deco.",
+      "Reactietijd is heen en terug vanaf Home Assistant. De getoonde verbindingen komen van Deco.",
+      "Die Antwortzeit ist die Umlaufzeit ab Home Assistant. Die angezeigten Verbindungen stammen von Deco.",
+      "La latence mesure l’aller-retour depuis Home Assistant. Les liaisons affichées sont signalées par Deco.",
+    ],
   };
   function makeUi(language, locale, index) {
     const t = Object.fromEntries(
@@ -1093,6 +1198,16 @@
       !!hass.services?.[DECO_DOMAIN]?.[action] &&
       typeof hass.callService === "function"
     );
+  }
+  function meshHealthReport(result, timestamp = result?.checked_at) {
+    const time = Date.parse(timestamp);
+    if (
+      !Number.isFinite(time) ||
+      !["completed", "no_nodes"].includes(result?.status) ||
+      !Array.isArray(result.nodes)
+    )
+      return null;
+    return { ...result, time };
   }
 
   function normalizeClientMac(value) {
@@ -1272,6 +1387,7 @@
       this._reboot = null;
       this._rebootTimer = null;
       this._rebootMenuOpen = false;
+      this._meshHealthRun = null;
       this._chartTime = null;
       this._localSections = null;
       this._expanded = false;
@@ -1327,6 +1443,7 @@
       this._clientDirectory?.element.close();
       this._wifiDialog?.element.close();
       this._clearReboot();
+      this._meshHealthRun = null;
       clearTimeout(this._wifiTimer);
     }
     setConfig(config) {
@@ -1338,6 +1455,11 @@
         this._clearReboot();
         this._clientDirectory?.element.close();
       }
+      if (
+        this._config.entry_id !== config.entry_id ||
+        config.mesh_health_check !== true
+      )
+        this._meshHealthRun = null;
       this._config = { ...config };
       this._localSections = null;
       this._historyKey = "";
@@ -1352,6 +1474,7 @@
       if (connectionChanged || this._hass?.user?.id !== value?.user?.id) {
         this._clearDecoIcon();
         this._clearReboot();
+        this._meshHealthRun = null;
         this._clientActionFeedback = new Map();
         this._wifiSwitchFeedback = new Map();
         this._clientRenameDialog?.element.close();
@@ -1758,6 +1881,7 @@
         clients,
         wifi,
         reboot: this._rebootTargets(regs, entries, nodes),
+        meshHealth: this._meshHealthData(entries, regs),
         wifiMonitor: this._wifiMonitorData(wifiMesh),
         down,
         up,
@@ -2205,6 +2329,8 @@
       } else if (a === "reboot-menu") {
         this._rebootMenuOpen = !this._rebootMenuOpen;
         this._queueRender();
+      } else if (a === "mesh-health-check") {
+        this._checkMeshHealth();
       } else if (a === "reboot-mesh" || a === "reboot-node") {
         this._pressReboot(b, a === "reboot-mesh");
       } else if (a === "toggle-clients") {
@@ -3371,6 +3497,162 @@
           : ""
       }</section>`;
     }
+    _meshHealthData(entries, registry) {
+      const { selected: entry, multiple, ids } = entries;
+      if (
+        this._config.mesh_health_check !== true ||
+        !entry ||
+        entry === "onbekend" ||
+        multiple ||
+        !ids.includes(entry)
+      )
+        return null;
+      const hass = this._hass;
+      const matches = registry.filter(
+        (row) =>
+          !row.disabled_by &&
+          row.entity_id?.startsWith("sensor.") &&
+          (row.translation_key === MESH_HEALTH_SENSOR_KEY ||
+            row.unique_id === `${entry}_${MESH_HEALTH_SENSOR_KEY}`),
+      );
+      const sensor =
+        matches.length === 1 ? stateVal(hass, matches[0].entity_id) : null;
+      const sensorReport = meshHealthReport(sensor?.attributes, sensor?.state);
+      const canRun =
+        hass.connected !== false &&
+        !!hass.services?.[DECO_DOMAIN]?.[MESH_HEALTH_ACTION] &&
+        typeof hass.callService === "function";
+      const run =
+        this._meshHealthRun?.entry === entry ? this._meshHealthRun : null;
+      const report =
+        sensorReport && (!run?.report || sensorReport.time >= run.report.time)
+          ? sensorReport
+          : run?.report;
+      if (!canRun && !sensor && !report && !run) return null;
+      const phase =
+        run?.phase === "running" &&
+        sensorReport &&
+        sensorReport.time > run.sensorTime
+          ? null
+          : run?.phase;
+      return {
+        entry,
+        canRun,
+        report,
+        phase,
+        sensorTime: sensorReport?.time ?? -Infinity,
+      };
+    }
+    async _checkMeshHealth() {
+      const { meshHealth: current } = this._data();
+      if (!current?.canRun || current.phase === "checking") return;
+      const run = {
+        entry: current.entry,
+        phase: "checking",
+        report: current.report,
+        sensorTime: current.sensorTime,
+      };
+      this._meshHealthRun = run;
+      this._queueRender();
+      try {
+        const { response } = await this._hass.callService(
+          DECO_DOMAIN,
+          MESH_HEALTH_ACTION,
+          { config_entry_id: run.entry },
+          undefined,
+          false,
+          true,
+        );
+        if (response?.status === "running") run.phase = "running";
+        else {
+          const report = meshHealthReport(response);
+          if (!report) throw new Error("Missing mesh health report");
+          run.report = report;
+          run.phase = null;
+        }
+      } catch {
+        run.phase = "failed";
+      } finally {
+        if (this._meshHealthRun === run) this._queueRender();
+      }
+    }
+    _meshHealthPanel(check) {
+      if (!check) return "";
+      const { t, field, measureTime } = this._ui;
+      const { report, phase, canRun } = check;
+      const count =
+        report?.status === "completed" &&
+        Number.isInteger(report.nodes_responding) &&
+        Number.isInteger(report.nodes_total)
+          ? message(t.meshHealthCount, {
+              responding: field(report.nodes_responding),
+              total: field(report.nodes_total),
+            })
+          : "";
+      const stamp = report
+        ? message(t.meshHealthLast, { time: measureTime.format(report.time) })
+        : "";
+      const status =
+        phase === "checking"
+          ? t.meshHealthChecking
+          : phase === "running"
+            ? t.meshHealthRunning
+            : phase === "failed"
+              ? t.meshHealthFailed
+              : report?.status === "no_nodes"
+                ? t.meshHealthNoNodes
+                : !report
+                  ? t.meshHealthEmpty
+                  : "";
+      const rows = (report?.nodes || [])
+        .filter((node) => node && typeof node === "object")
+        .map((node) => {
+          const connections = Array.isArray(node.connections)
+            ? node.connections
+                .filter(
+                  (connection) =>
+                    typeof connection === "string" && valid(connection),
+                )
+                .map((connection) =>
+                  connection === "2.4 GHz" ? t.band24 : connection,
+                )
+                .join(" · ")
+            : "";
+          const link = connections || (node.role === "main" ? t.mainDeco : "—");
+          const measured =
+            node.status === "replied" || node.status === "no_reply";
+          const replies =
+            measured &&
+            Number.isInteger(node.packets_received) &&
+            Number.isInteger(node.packets_sent)
+              ? `${field(node.packets_received)}/${field(node.packets_sent)}`
+              : "—";
+          const detail =
+            node.status === "no_reply"
+              ? t.meshHealthNoReply
+              : node.status === "no_address"
+                ? t.meshHealthNoAddress
+                : node.status === "probe_unavailable"
+                  ? t.meshHealthProbeUnavailable
+                  : "";
+          const latency =
+            node.status === "replied" &&
+            Number.isFinite(node.average_latency_ms)
+              ? field(node.average_latency_ms, " ms")
+              : "—";
+          return `<tr><th scope="row">${esc(node.name || node.mac || "—")}</th><td>${esc(link)}</td><td>${esc(replies)}${detail ? `<small>${esc(detail)}</small>` : ""}</td><td>${esc(latency)}</td></tr>`;
+        })
+        .join("");
+      return `<section class="panel mesh-health-panel" aria-labelledby="mesh-health-title">
+        <div class="section-head">
+          <h3 id="mesh-health-title">${ico("lan-check", 18)} ${t.meshHealth}</h3>
+          ${canRun ? `<button type="button" class="tiny-btn mesh-health-run" data-action="mesh-health-check" aria-disabled="${phase === "checking"}">${ico("refresh", 15)} ${t.runMeshHealth}</button>` : ""}
+        </div>
+        ${report ? `<div class="mesh-health-meta">${count ? `<strong>${esc(count)}</strong>` : ""}<span>${esc(stamp)}</span></div>` : ""}
+        ${status ? `<p class="mesh-health-status" data-phase="${phase || ""}" role="${phase === "failed" ? "alert" : "status"}">${esc(status)}</p>` : ""}
+        ${rows ? `<table class="mesh-health-table" aria-labelledby="mesh-health-title"><thead><tr><th scope="col">Deco</th><th scope="col" aria-label="${t.meshHealthConnection}"><span class="mesh-health-full">${t.meshHealthConnection}</span><span class="mesh-health-short">${t.meshHealthLinkShort}</span></th><th scope="col" aria-label="${t.meshHealthReplies}"><span class="mesh-health-full">${t.meshHealthReplies}</span><span class="mesh-health-short">Ping</span></th><th scope="col">${t.meshHealthLatency}</th></tr></thead><tbody>${rows}</tbody></table><small class="hint">${t.meshHealthHint}</small>` : ""}
+      </section>`;
+    }
     _apiPanel(d) {
       const { t, duration, timeLabel } = this._ui;
       const err =
@@ -3499,9 +3781,10 @@
         const clients = section("clients", this._clientsPanel(d));
         const clientControls = this._clientControlsPanel(clientTargets);
         const api = section("api", this._apiPanel(d));
+        const meshHealth = this._meshHealthPanel(d.meshHealth);
         const diagnostics =
-          nodes || api
-            ? `<details class="diagnostics"><summary>${ico("wrench", 18)} <span>${t.technicalDiagnostics}</span>${ico("chevron-down", 18)}</summary><div class="diagnostics-body">${health}${nodes}${api}</div></details>`
+          nodes || api || meshHealth
+            ? `<details class="diagnostics"><summary>${ico("wrench", 18)} <span>${t.technicalDiagnostics}</span>${ico("chevron-down", 18)}</summary><div class="diagnostics-body">${nodes || api ? health : ""}${nodes}${api}${meshHealth}</div></details>`
             : "";
         const side = details || wifi + clients;
         const extras = details ? wifi + clients : "";
@@ -3535,7 +3818,8 @@
           : null;
         const wifiOpenerFocused =
           activeElement?.dataset.action === "wifi-monitor";
-        const rebootFocus = [
+        const actionFocus = [
+          "mesh-health-check",
           "reboot-menu",
           "reboot-mesh",
           "reboot-node",
@@ -3585,9 +3869,9 @@
           this._content
             .querySelector('[data-action="wifi-monitor"]')
             ?.focus({ preventScroll: true });
-        if (rebootFocus)
+        if (actionFocus)
           this._content
-            .querySelector(`[data-action="${rebootFocus}"]`)
+            .querySelector(`[data-action="${actionFocus}"]`)
             ?.focus({ preventScroll: true });
         if (wifiSwitchFocus)
           Array.from(this._content.querySelectorAll(".wifi-switch"))
@@ -3777,6 +4061,38 @@
     .wide .traffic-panel .empty-small{min-height:65px}
     .mesh-secondary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:12px;margin-top:12px}
     .diagnostics-body .health-strip{grid-column:1/-1;margin:0}
+    .diagnostics:has(.mesh-health-panel){container:deco-diagnostics / inline-size}
+    .mesh-health-panel{grid-column:1/-1}
+    .mesh-health-panel .section-head{flex-wrap:wrap}
+    .mesh-health-panel h3 ha-icon{color:var(--teal)}
+    .mesh-health-run{min-height:36px;font-size:12px}
+    .mesh-health-run[aria-disabled="true"]{opacity:.6;cursor:progress}
+    .mesh-health-run:focus-visible{outline:2px solid #b7fff6;outline-offset:2px}
+    .mesh-health-meta{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;color:#a6c8d3;font-size:11px;margin-bottom:8px}
+    .mesh-health-meta strong{color:#e6ffff;font-size:13px;font-weight:650}
+    .mesh-health-status{margin:8px 0;color:#a6c8d3;font-size:12px}
+    .mesh-health-status[data-phase="failed"]{color:#ffb1a6}
+    .mesh-health-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums}
+    .mesh-health-table :is(th,td){padding:8px 5px;text-align:left;overflow-wrap:anywhere;vertical-align:top}
+    .mesh-health-table :is(th,td):first-child{padding-left:0;width:27%}
+    .mesh-health-table :is(th,td):nth-child(2){width:29%}
+    .mesh-health-table thead th{padding-top:2px;color:#a6c8d3;font-size:10px;font-weight:500;hyphens:auto}
+    .mesh-health-table tbody tr{border-top:1px solid #2e606a80}
+    .mesh-health-table tbody th{color:#e6ffff;font-weight:650}
+    .mesh-health-table td small{display:block;color:#a6c8d3;font-size:10px}
+    .mesh-health-panel .hint{margin-top:5px}
+    .mesh-health-short{display:none}
+    .compact .mesh-health-table{font-size:11px}
+    .compact .mesh-health-table :is(th,td){padding-right:3px;padding-left:3px}
+    .compact .mesh-health-table :is(th,td):first-child{padding-left:0;width:24%}
+    .compact .mesh-health-table :is(th,td):nth-child(3){width:26%}
+    .compact .mesh-health-full{display:none}
+    .compact .mesh-health-short{display:inline}
+    .compact .mesh-health-run{min-height:40px}
+    @container deco-diagnostics (min-width:1020px){
+      .wide .diagnostics-body:has(> .mesh-health-panel:nth-child(4)){grid-template-columns:repeat(4,minmax(0,1fr))}
+      .wide .mesh-health-panel:nth-child(4){grid-column:span 2}
+    }
     .update-mark[data-state="warning"]{color:#ffd28a}
     .compact .header{display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:9px;row-gap:4px}
     .compact .header-actions{display:contents}
@@ -3883,7 +4199,11 @@
         const set = new Set(next.sections || DEFAULT_SECTIONS);
         t.checked ? set.add(t.name) : set.delete(t.name);
         next.sections = DEFAULT_SECTIONS.filter((s) => set.has(s));
-      } else if (t.name === "client_controls" || t.name === "client_rename")
+      } else if (
+        ["client_controls", "client_rename", "mesh_health_check"].includes(
+          t.name,
+        )
+      )
         next[t.name] = t.checked;
       else if (t.name === "history_hours") next[t.name] = Number(t.value);
       else next[t.name] = t.value;
@@ -3904,6 +4224,7 @@
       const entries = [...this._entries];
       if (c.entry_id && !entries.some(({ id }) => id === c.entry_id))
         entries.push({ id: c.entry_id, name: c.entry_id });
+      const meshHealthSetting = `<label class="control-setting"><input type="checkbox" name="mesh_health_check" ${c.mesh_health_check === true ? "checked" : ""}/> ${t.showMeshHealth}</label>`;
       const entryOptions = entries
         .map(({ id, name }) => {
           const duplicate = entries.some(
@@ -3919,7 +4240,7 @@
           `<option value="${view}" ${c.view === view ? "selected" : ""}>${t[view]}</option>`,
       ).join(
         "",
-      )}</select></label><label>${t.meshEntry}<select name="entry_id"><option value="">${t.firstEntry}</option>${entryOptions}</select></label><label>${t.historyRange}<select name="history_hours">${[1, 6, 24].map((h) => `<option value="${h}" ${Number(c.history_hours || 1) === h ? "selected" : ""}>${historyLength(h, t)}</option>`).join("")}</select></label>${canCallClientAction(this._hass, CLIENT_BLOCK_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_controls" ${c.client_controls === true ? "checked" : ""}/> ${t.allowBlock}</label>` : ""}${canCallClientAction(this._hass, CLIENT_RENAME_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_rename" ${c.client_rename === true ? "checked" : ""}/> ${t.allowRename}</label>` : ""}<label>${t.editorSections}</label><div class="checks">${Object.entries(
+      )}</select></label><label>${t.meshEntry}<select name="entry_id"><option value="">${t.firstEntry}</option>${entryOptions}</select></label><label>${t.historyRange}<select name="history_hours">${[1, 6, 24].map((h) => `<option value="${h}" ${Number(c.history_hours || 1) === h ? "selected" : ""}>${historyLength(h, t)}</option>`).join("")}</select></label>${canCallClientAction(this._hass, CLIENT_BLOCK_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_controls" ${c.client_controls === true ? "checked" : ""}/> ${t.allowBlock}</label>` : ""}${canCallClientAction(this._hass, CLIENT_RENAME_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_rename" ${c.client_rename === true ? "checked" : ""}/> ${t.allowRename}</label>` : ""}${meshHealthSetting}<label>${t.editorSections}</label><div class="checks">${Object.entries(
         SECTION_KEYS,
       )
         .map(
@@ -3943,5 +4264,5 @@
       },
       preview: true,
     });
-  console.info(`%c ${CARD_NAME} v3.2.0 `, "background:#008a80;color:white;");
+  console.info(`%c ${CARD_NAME} v3.3.0 `, "background:#008a80;color:white;");
 })();
