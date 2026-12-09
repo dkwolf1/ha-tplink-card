@@ -21,7 +21,7 @@
     "check": "npm run lint && npm run lint:md && npm run format:check && npm run validate && npm test"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
     "eslint": "10.15.0",
     "globals": "17.14.0",
     "markdownlint-cli2": "0.24.2",
