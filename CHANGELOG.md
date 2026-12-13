@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.3.0
+
+- Add an optional **Mesh health check** under **Technical diagnostics**. Enable it in the editor or with `mesh_health_check: true`. The card detects the action and last-check sensor for the selected mesh.
+- Show the last connection reported by Deco, ping replies, and average round-trip latency from Home Assistant. Distinguish an unanswered ping from a missing address or an unavailable probe.
+- Keep the last report visible while a new check runs or after a failed attempt. Fit the report alongside other diagnostics on wide dashboards and stack it below them on mobile.
+- Add English, Dutch, German, and French labels and update the documentation.
+
 ## 3.2.0
 
 - Give the mesh more room in wide layouts, with Wi-Fi and client activity beside it and a full-width traffic chart below. On mobile, Deco details appear directly beneath the diagram. CPU, memory, backhaul speed and API timing are grouped under **Technical diagnostics**.

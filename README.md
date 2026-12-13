@@ -57,6 +57,12 @@ Starting with v3.2.0, select **Find clients** under **Client activity**. Search 
 
 On a wide dashboard, the mesh sits alongside Wi-Fi and client activity, with the traffic chart below. On narrow screens the selected Deco’s details open directly below the mesh diagram. The header warns when a reported update is at least five minutes old or the connection to Home Assistant is lost.
 
+### Optional mesh health check
+
+Starting with card v3.3.0, enable **Show mesh health check** in the card editor or set `mesh_health_check: true` in YAML. Open **Technical diagnostics** and select **Check mesh** if Home Assistant provides the `tplink_deco.check_mesh_health` action. The last-check sensor can show the latest report even when the action is unavailable. Choose the intended **Mesh installation** if you have multiple meshes. Installations without either capability keep their existing diagnostics.
+
+The table shows the last connection reported by Deco, how many pings each unit answered, and the average round-trip time from Home Assistant. A missing reply means the ping received no answer. Deco’s online status remains visible elsewhere on the card. [Wiki instructions](https://github.com/dkwolf1/ha-tplink-card/wiki/Installation#check-mesh-health)
+
 ### Optional client controls
 
 Client controls are available from card version `v1.5.0`. The card is read-only by default. With [ha-deco v4.0.0](https://github.com/dkwolf1/ha-deco/releases/tag/v4.0.0) or later, a Home Assistant administrator can enable **Allow blocking and unblocking clients** in the card editor or set:
@@ -190,6 +196,12 @@ Het [uitgebreide voorbeeld](examples/dashboard.yaml) bevat het grafiekvenster, d
 Kies vanaf v3.2.0 **Clients zoeken** onder **Clientactiviteit**. Zoek op naam, MAC- of IP-adres en filter op Deco of verbindingstype. Kies een gekoppelde Deco om de details te openen. De lijst toont de laatst door Home Assistant gemelde adressen. Ontbreekt een adres, dan zie je een streepje. Kies bij meerdere meshes eerst de juiste **Mesh-installatie** in de kaarteditor.
 
 Op een breed dashboard staan wifi en clientactiviteit naast de mesh, met de verkeersgrafiek eronder. Op een smal scherm openen Deco-details direct onder het diagram. Bovenaan verschijnt een waarschuwing als gemelde gegevens minstens vijf minuten oud zijn of de verbinding met Home Assistant wegvalt.
+
+### Optionele meshcontrole
+
+Zet vanaf kaartversie v3.3.0 **Meshcontrole tonen** aan in de kaarteditor of stel `mesh_health_check: true` in via YAML. Open **Technische diagnose** en kies **Mesh controleren** als Home Assistant de actie `tplink_deco.check_mesh_health` aanbiedt. De sensor voor de laatste controle kan het rapport ook tonen als de actie ontbreekt. Kies bij meerdere meshes eerst de juiste **Mesh-installatie**. Op installaties zonder de actie en sensor blijft de bestaande diagnose zichtbaar.
+
+De tabel toont de laatst door Deco gemelde verbinding, hoeveel pings elke unit beantwoordde en de gemiddelde reactietijd heen en terug vanaf Home Assistant. **Geen antwoord** betekent dat de ping onbeantwoord bleef. De online status van Deco blijft elders op de kaart zichtbaar. [Uitleg in de wiki](https://github.com/dkwolf1/ha-tplink-card/wiki/Installatie#mesh-controleren)
 
 ### Optioneel clientbeheer
 
