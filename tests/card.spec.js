@@ -433,7 +433,11 @@ test("draws only unambiguous reported Deco links", async ({ page }) => {
         attributes: { ...state.attributes, ...attrs },
       };
     };
-    update("keuken", { deco_mac: null, deco_device: null });
+    update("keuken", {
+      deco_mac: null,
+      deco_device: null,
+      connection_type: null,
+    });
     update("zolder", {
       deco_mac: "02:22:33:44:00:99",
       deco_device: "Woonkamer Deco",
@@ -442,17 +446,23 @@ test("draws only unambiguous reported Deco links", async ({ page }) => {
     element.hass = { ...hass, states };
   });
   await expect(mesh.locator(".link-path")).toHaveCount(1);
-  await expect(mesh.locator(".node-link-unknown")).toHaveText([
+  await expect(mesh.locator(".node-link-unknown")).toHaveText(
     "Gekoppelde Deco onbekend",
-    "Gekoppelde Deco onbekend",
-  ]);
+  );
+  await expect(
+    mesh.locator(".node").filter({ hasText: "Zolder" }).locator(".node-type"),
+  ).toHaveText("Ethernet-backhaul");
+  await mesh.locator(".diagnostics summary").click();
+  await expect(mesh.locator(".health-strip .metric-wrap strong")).toHaveText(
+    "1 bekabeld · 1 draadloos · 1 onbekend",
+  );
   await expect(
     mesh.locator(".node").filter({ hasText: "Slaapkamer" }),
   ).not.toContainText("Gekoppelde Deco onbekend");
   await page.setViewportSize({ width: 320, height: 844 });
   const compact = mesh.locator(".mesh-canvas-compact");
   await expect(compact.locator(".link-path")).toHaveCount(1);
-  await expect(compact.locator(".node-link-unknown")).toHaveCount(2);
+  await expect(compact.locator(".node-link-unknown")).toHaveCount(1);
   const { board, root, satellites } = await compact.evaluate((canvas) => ({
     board: canvas.getBoundingClientRect().toJSON(),
     root: canvas.querySelector(".node.root").getBoundingClientRect().toJSON(),

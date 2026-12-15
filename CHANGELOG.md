@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.4.0
+
+- Show **Ethernet backhaul** for wired satellites whose upstream Deco is unknown. The mesh diagram draws links from the reported topology.
+- Show a count of wired, wireless and unknown satellite connections under **Technical diagnostics**. Thanks to [@dinan5](https://github.com/dinan5) for reporting the backhaul display in [#29](https://github.com/dkwolf1/ha-tplink-card/issues/29).
+- Show **Reserved IP** separately from **Current IP** when the integration reports a reservation. The main Deco can optionally show the reported reservation count.
+- Add opt-in admin controls to reserve an IP with [ha-deco v4.7.0](https://github.com/dkwolf1/ha-deco/releases/tag/v4.7.0) and remove a reservation with the removal action available in [ha-deco v4.8.0](https://github.com/dkwolf1/ha-deco/releases/tag/v4.8.0). Both require write support for DHCP reservations in the integration.
+
 ## 3.3.0
 
 - Add an optional **Mesh health check** under **Technical diagnostics**. Enable it in the editor or with `mesh_health_check: true`. The card detects the action and last-check sensor for the selected mesh.
