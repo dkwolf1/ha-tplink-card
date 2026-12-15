@@ -41,7 +41,7 @@ The same file is in the ZIP on the [release page](https://github.com/dkwolf1/ha-
 
 The card editor sets the title, layout, mesh entry, history range and visible sections. The card and editor follow your Home Assistant profile language. They support English, Dutch, German and French, with English as the fallback.
 
-Under **Mesh installation**, choose a mesh by the name of its main Deco. The card saves its `entry_id` and shows the selected mesh beside the Wi-Fi controls. Open **Technical diagnostics** for the per-node table and API details.
+Under **Mesh installation**, choose a mesh by the name of its main Deco. The card saves its `entry_id` and shows the selected mesh beside the Wi-Fi controls. Open **Technical diagnostics** for the per-node table and API details. The **Backhaul** tile summarizes wired, wireless and unknown satellite connections. A wired satellite without a reported upstream Deco shows **Ethernet backhaul**. Satellite CPU and memory appear when the integration provides those sensors.
 
 Minimal configuration:
 
@@ -62,6 +62,12 @@ On a wide dashboard, the mesh sits alongside Wi-Fi and client activity, with the
 Starting with card v3.3.0, enable **Show mesh health check** in the card editor or set `mesh_health_check: true` in YAML. Open **Technical diagnostics** and select **Check mesh** if Home Assistant provides the `tplink_deco.check_mesh_health` action. The last-check sensor can show the latest report even when the action is unavailable. Choose the intended **Mesh installation** if you have multiple meshes. Installations without either capability keep their existing diagnostics.
 
 The table shows the last connection reported by Deco, how many pings each unit answered, and the average round-trip time from Home Assistant. A missing reply means the ping received no answer. Deco’s online status remains visible elsewhere on the card. [Wiki instructions](https://github.com/dkwolf1/ha-tplink-card/wiki/Installation#check-mesh-health)
+
+### DHCP reservations
+
+Starting with card v3.4.0 and [ha-deco v4.7.0](https://github.com/dkwolf1/ha-deco/releases/tag/v4.7.0), **Find clients** shows **Reserved IP** alongside **Current IP** when the integration provides reservation data. Enable **Show DHCP reservation count** or set `show_dhcp_reservation_count: true` to see the reported count in the main Deco’s details.
+
+Administrators can enable **Allow DHCP reservations** or set `client_dhcp_reservations: true` to show **Reserve IP** for eligible online clients. **Remove reservation** is available for clients with a reported reservation when the integration provides the removal action, available in [ha-deco v4.8.0](https://github.com/dkwolf1/ha-deco/releases/tag/v4.8.0). Enable experimental DHCP reservation writes in the integration options first. Writes require a Deco in router mode that serves DHCP. Both actions may briefly interrupt Wi-Fi. After removal, the client can keep its current IP until its lease renews.
 
 ### Optional client controls
 
@@ -181,7 +187,7 @@ Hetzelfde bestand zit in het ZIP-pakket op de [releasepagina](https://github.com
 
 In de kaarteditor stel je titel, formaat, mesh-installatie, grafiekvenster en zichtbare secties in. De kaart en editor volgen de taal van je Home Assistant-profiel. Ze ondersteunen Engels, Nederlands, Duits en Frans. Voor overige talen gebruiken ze Engels.
 
-Kies onder **Mesh-installatie** een mesh op naam van zijn hoofd-Deco. De kaart bewaart de bijbehorende `entry_id` en toont de gekozen mesh bij de wifi-knop. Open **Technische diagnose** voor de tabel per Deco en de API-details.
+Kies onder **Mesh-installatie** een mesh op naam van zijn hoofd-Deco. De kaart bewaart de bijbehorende `entry_id` en toont de gekozen mesh bij de wifi-knop. Open **Technische diagnose** voor de tabel per Deco en de API-details. De tegel **Backhaul** telt bekabelde, draadloze en onbekende satellietverbindingen. Een bekabelde satelliet zonder gemelde gekoppelde Deco toont **Ethernet-backhaul**. CPU- en geheugengebruik per satelliet verschijnen als de integratie die sensoren levert.
 
 Minimale configuratie:
 
@@ -202,6 +208,12 @@ Op een breed dashboard staan wifi en clientactiviteit naast de mesh, met de verk
 Zet vanaf kaartversie v3.3.0 **Meshcontrole tonen** aan in de kaarteditor of stel `mesh_health_check: true` in via YAML. Open **Technische diagnose** en kies **Mesh controleren** als Home Assistant de actie `tplink_deco.check_mesh_health` aanbiedt. De sensor voor de laatste controle kan het rapport ook tonen als de actie ontbreekt. Kies bij meerdere meshes eerst de juiste **Mesh-installatie**. Op installaties zonder de actie en sensor blijft de bestaande diagnose zichtbaar.
 
 De tabel toont de laatst door Deco gemelde verbinding, hoeveel pings elke unit beantwoordde en de gemiddelde reactietijd heen en terug vanaf Home Assistant. **Geen antwoord** betekent dat de ping onbeantwoord bleef. De online status van Deco blijft elders op de kaart zichtbaar. [Uitleg in de wiki](https://github.com/dkwolf1/ha-tplink-card/wiki/Installatie#mesh-controleren)
+
+### DHCP-reserveringen
+
+Vanaf kaartversie v3.4.0 met [ha-deco v4.7.0](https://github.com/dkwolf1/ha-deco/releases/tag/v4.7.0) toont **Clients zoeken** het **Gereserveerd IP** naast het **Actueel IP** als de integratie reserveringsgegevens levert. Zet **Aantal DHCP-reserveringen tonen** aan of gebruik `show_dhcp_reservation_count: true` om het gemelde aantal te zien bij de details van de hoofd-Deco.
+
+Beheerders kunnen **DHCP-reserveren toestaan** aanzetten of `client_dhcp_reservations: true` gebruiken om bij geschikte online clients **IP reserveren** te tonen. **Reservering opheffen** verschijnt bij een gemelde reservering als de integratie de actie ondersteunt. Deze actie is beschikbaar in [ha-deco v4.8.0](https://github.com/dkwolf1/ha-deco/releases/tag/v4.8.0). Zet experimentele DHCP-reserveringen eerst aan in de integratieopties. Voor beide acties moet de Deco in routermodus staan en DHCP verzorgen. Bij beide acties kan wifi kort wegvallen. Na opheffen kan de client zijn actuele IP behouden tot de lease wordt vernieuwd.
 
 ### Optioneel clientbeheer
 

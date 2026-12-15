@@ -28,6 +28,7 @@ async function setUp(page, options = {}) {
       {
         ui_device_name: "Test phone",
         deco_mac: "02:00:00:00:00:A0",
+        ...(options.dhcp && { ip: "192.0.2.10", reserved_ip: null }),
       },
       options.phoneState ?? "not_home",
     );
@@ -46,6 +47,27 @@ async function setUp(page, options = {}) {
         mac: "02-00-00-00-00-b1",
       });
     }
+    if (options.dhcp) {
+      add("printer", "entry-a", "client", "02:00:00:00:00:A4", {
+        ui_device_name: "Printer",
+        ip: "192.0.2.20",
+        reserved_ip: "192.0.2.21",
+      });
+      for (const [key, state] of [
+        ["address_reservations", options.dhcpCount ?? "0"],
+        ["operating_mode", options.dhcpMode ?? "router"],
+      ]) {
+        const id = `sensor.${key}`;
+        registry.push({
+          entity_id: id,
+          platform: "tplink_deco",
+          config_entry_id: "entry-a",
+          unique_id: `02:00:00:00:00:A0_${key}`,
+          translation_key: key,
+        });
+        states[id] = { state, attributes: {} };
+      }
+    }
     const calls = [];
     const hass = {
       language: options.language ?? "nl",
@@ -55,6 +77,8 @@ async function setUp(page, options = {}) {
         tplink_deco: {
           ...(options.service === false ? {} : { set_client_blocked: {} }),
           ...(options.renameService ? { rename_client: {} } : {}),
+          ...(options.dhcp ? { reserve_current_ip: {} } : {}),
+          ...(options.dhcpRemoval ? { remove_dhcp_reservation: {} } : {}),
         },
       },
       connection: {
@@ -78,6 +102,10 @@ async function setUp(page, options = {}) {
         if (options.unverified) return { response: {} };
         if (name === "rename_client")
           return { response: { name: data.name, changed: true } };
+        if (name === "reserve_current_ip")
+          return { response: { reserved_ip: "192.0.2.10", changed: true } };
+        if (name === "remove_dhcp_reservation")
+          return { response: { removed_ip: "192.0.2.21", changed: true } };
         return { response: { blocked: data.blocked, changed: false } };
       },
     };
@@ -94,6 +122,154 @@ const renameButton = (page, name = "Test phone") =>
   panel(page).getByRole("button", { name: `Hernoemen: ${name}`, exact: true });
 const renameDialog = (page) => card(page).getByRole("dialog");
 const renameConfig = { client_rename: true };
+
+test("keeps live and reserved IPs separate and reserves the current address via the tracker action", async ({
+  page,
+}) => {
+  await setUp(page, {
+    dhcp: true,
+    phoneState: "home",
+    config: {
+      client_dhcp_reservations: true,
+      show_dhcp_reservation_count: true,
+    },
+  });
+  const mesh = card(page);
+  await mesh.locator(".node.root").click();
+  await expect(
+    mesh
+      .locator(".detail-panel .detail-grid > div")
+      .filter({ hasText: "DHCP-reserveringen" }),
+  ).toHaveText("DHCP-reserveringen0");
+  await mesh.getByRole("button", { name: "Clients zoeken" }).click();
+  const dialog = mesh.getByRole("dialog", { name: "Clients zoeken" });
+  const row = (name) =>
+    dialog.locator(".directory-row").filter({ hasText: name });
+  await expect(row("Printer").locator("dt")).toHaveText([
+    "MAC",
+    "Actueel IP",
+    "Gereserveerd IP",
+  ]);
+  await expect(row("Printer").locator("dd")).toHaveText([
+    "02:00:00:00:00:A4",
+    "192.0.2.20",
+    "192.0.2.21",
+  ]);
+  await expect(
+    row("Printer").getByRole("button", { name: /IP reserveren/ }),
+  ).toHaveCount(0);
+  await expect(row("Bad MAC").getByText("Gereserveerd IP")).toHaveCount(0);
+  page.once("dialog", (confirm) => confirm.accept());
+  await row("Test phone")
+    .getByRole("button", { name: "IP reserveren: Test phone" })
+    .click();
+  await expect(row("Test phone")).toContainText(
+    "Deco heeft de DHCP-reservering bevestigd.",
+  );
+  await expect(row("Test phone").locator("dd")).toHaveText([
+    "02:00:00:00:00:A1",
+    "192.0.2.10",
+    "—",
+  ]);
+  const calls = await page.evaluate(() => globalThis.decoActions.calls);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({
+    domain: "tplink_deco",
+    name: "reserve_current_ip",
+    data: { entity_id: "device_tracker.phone" },
+    returnResponse: true,
+  });
+});
+
+test("requires confirmation to remove a known DHCP reservation and preserves the live IP", async ({
+  page,
+}) => {
+  await setUp(page, {
+    dhcp: true,
+    dhcpRemoval: true,
+    config: { client_dhcp_reservations: true },
+  });
+  const mesh = card(page);
+  await mesh.getByRole("button", { name: "Clients zoeken" }).click();
+  const directory = mesh.getByRole("dialog", { name: "Clients zoeken" });
+  const row = directory
+    .locator(".directory-row")
+    .filter({ hasText: "Printer" });
+  const remove = row.getByRole("button", {
+    name: "Reservering opheffen: Printer",
+  });
+  await expect(
+    directory.locator('[data-action="remove-client-reservation"]'),
+  ).toHaveCount(1);
+  page.once("dialog", (confirm) => confirm.dismiss());
+  await remove.click();
+  expect(await page.evaluate(() => globalThis.decoActions.calls)).toHaveLength(
+    0,
+  );
+  page.once("dialog", (confirm) => confirm.accept());
+  await remove.click();
+  await expect(row).toContainText(
+    "Deco heeft bevestigd dat de reservering is opgeheven.",
+  );
+  const calls = await page.evaluate(() => globalThis.decoActions.calls);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({
+    domain: "tplink_deco",
+    name: "remove_dhcp_reservation",
+    data: { entity_id: "device_tracker.printer", confirm: true },
+    returnResponse: true,
+  });
+  await mesh.evaluate((element) => {
+    const { hass } = globalThis.decoActions;
+    const printer = hass.states["device_tracker.printer"];
+    element.hass = {
+      ...hass,
+      states: {
+        ...hass.states,
+        "device_tracker.printer": {
+          ...printer,
+          attributes: { ...printer.attributes, reserved_ip: null },
+        },
+      },
+    };
+  });
+  await expect(remove).toHaveCount(0);
+  await expect(row.locator("dd")).toHaveText([
+    "02:00:00:00:00:A4",
+    "192.0.2.20",
+    "—",
+  ]);
+});
+
+test("hides an unknown count and never offers DHCP changes in access point mode", async ({
+  page,
+}) => {
+  await setUp(page, {
+    dhcp: true,
+    dhcpCount: "unavailable",
+    dhcpMode: "access_point",
+    dhcpRemoval: true,
+    phoneState: "home",
+    config: {
+      client_dhcp_reservations: true,
+      show_dhcp_reservation_count: true,
+    },
+  });
+  const mesh = card(page);
+  await mesh.locator(".node.root").click();
+  await expect(
+    mesh.locator(".detail-panel").getByText("DHCP-reserveringen"),
+  ).toHaveCount(0);
+  await mesh.getByRole("button", { name: "Clients zoeken" }).click();
+  const dialog = mesh.getByRole("dialog", { name: "Clients zoeken" });
+  await expect(
+    dialog.getByRole("button", { name: /IP reserveren/ }),
+  ).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: /Reservering opheffen/ }),
+  ).toHaveCount(0);
+  await expect(dialog.getByText("192.0.2.21")).toBeVisible();
+});
 
 test("scopes the directory to the selected mesh and reuses eligible client actions", async ({
   page,

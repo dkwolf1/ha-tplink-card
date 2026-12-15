@@ -1,5 +1,5 @@
 /*
- * ha-tplink-card v3.3.0
+ * ha-tplink-card v3.4.0
  * Home Assistant Lovelace card for compatible tplink_deco integrations.
  * No external dependencies, no direct modem credentials/API calls.
  * MIT License - 2026
@@ -34,6 +34,8 @@
   const MESH_HEALTH_SENSOR_KEY = "mesh_health_last_check";
   const CLIENT_BLOCK_ACTION = "set_client_blocked";
   const CLIENT_RENAME_ACTION = "rename_client";
+  const CLIENT_RESERVE_ACTION = "reserve_current_ip";
+  const CLIENT_REMOVE_RESERVATION_ACTION = "remove_dhcp_reservation";
   const CLIENT_NAME_MAX_BYTES = 32;
   const PREFIX = "tplink-deco-mesh";
   const CLIENT_PREVIEW_LIMIT = 12;
@@ -437,6 +439,109 @@
       "Je ziet de laatst door Home Assistant gemelde adressen.",
       "Angezeigt werden die zuletzt von Home Assistant gemeldeten Adressen.",
       "Les adresses affichées sont les dernières signalées par Home Assistant.",
+    ],
+    reservedIp: [
+      "Reserved IP",
+      "Gereserveerd IP",
+      "Reservierte IP",
+      "IP réservée",
+    ],
+    currentIp: ["Current IP", "Actueel IP", "Aktuelle IP", "IP actuelle"],
+    dhcpReservations: [
+      "DHCP reservations",
+      "DHCP-reserveringen",
+      "DHCP-Reservierungen",
+      "Réservations DHCP",
+    ],
+    showDhcpCount: [
+      "Show DHCP reservation count",
+      "Aantal DHCP-reserveringen tonen",
+      "Anzahl der DHCP-Reservierungen anzeigen",
+      "Afficher le nombre de réservations DHCP",
+    ],
+    allowDhcpReserve: [
+      "Allow DHCP reservations",
+      "DHCP-reserveren toestaan",
+      "DHCP-Reservierungen erlauben",
+      "Autoriser les réservations DHCP",
+    ],
+    reserveIp: [
+      "Reserve IP",
+      "IP reserveren",
+      "IP reservieren",
+      "Réserver l’IP",
+    ],
+    confirmReserveIp: [
+      "Reserve the current IP for {name}? Wi-Fi may briefly be interrupted.",
+      "Het actuele IP voor {name} reserveren? Wifi kan kort wegvallen.",
+      "Aktuelle IP für {name} reservieren? Das WLAN kann kurz ausfallen.",
+      "Réserver l’IP actuelle de {name} ? Le Wi-Fi peut être brièvement interrompu.",
+    ],
+    reserveIpFailed: [
+      "Could not verify the DHCP reservation.",
+      "De DHCP-reservering kon niet worden bevestigd.",
+      "Die DHCP-Reservierung konnte nicht bestätigt werden.",
+      "La réservation DHCP n’a pas pu être confirmée.",
+    ],
+    reserveIpDone: [
+      "Deco confirmed the DHCP reservation.",
+      "Deco heeft de DHCP-reservering bevestigd.",
+      "Deco hat die DHCP-Reservierung bestätigt.",
+      "Deco a confirmé la réservation DHCP.",
+    ],
+    removeReservation: [
+      "Remove reservation",
+      "Reservering opheffen",
+      "Reservierung entfernen",
+      "Supprimer la réservation",
+    ],
+    confirmRemoveReservation: [
+      "Remove the DHCP reservation for {name}? Wi-Fi may briefly be interrupted.",
+      "De DHCP-reservering voor {name} opheffen? Wifi kan kort wegvallen.",
+      "DHCP-Reservierung für {name} entfernen? Das WLAN kann kurz ausfallen.",
+      "Supprimer la réservation DHCP de {name} ? Le Wi-Fi peut être brièvement interrompu.",
+    ],
+    removeReservationDone: [
+      "Deco confirmed that the reservation was removed.",
+      "Deco heeft bevestigd dat de reservering is opgeheven.",
+      "Deco hat bestätigt, dass die Reservierung entfernt wurde.",
+      "Deco a confirmé la suppression de la réservation.",
+    ],
+    reservationAlreadyAbsent: [
+      "Deco confirmed there is no reservation for this client.",
+      "Deco bevestigt dat deze client geen reservering heeft.",
+      "Deco bestätigt, dass keine Reservierung für dieses Gerät besteht.",
+      "Deco confirme qu’aucune réservation n’existe pour cet appareil.",
+    ],
+    removeReservationFailed: [
+      "Could not verify removal of the DHCP reservation.",
+      "Het opheffen van de DHCP-reservering kon niet worden bevestigd.",
+      "Das Entfernen der DHCP-Reservierung konnte nicht bestätigt werden.",
+      "La suppression de la réservation DHCP n’a pas pu être confirmée.",
+    ],
+    ethernetBackhaul: [
+      "Ethernet backhaul",
+      "Ethernet-backhaul",
+      "Ethernet-Backhaul",
+      "Liaison Ethernet",
+    ],
+    backhaulWired: [
+      "{count} wired",
+      "{count} bekabeld",
+      "{count} kabelgebunden",
+      "{count} câblé(s)",
+    ],
+    backhaulWireless: [
+      "{count} wireless",
+      "{count} draadloos",
+      "{count} drahtlos",
+      "{count} sans fil",
+    ],
+    backhaulUnknown: [
+      "{count} unknown",
+      "{count} onbekend",
+      "{count} unbekannt",
+      "{count} indéterminé(s)",
     ],
     primaryNetwork: [
       "Main network",
@@ -1188,6 +1293,19 @@
     if (s === "wireless") return t.wireless;
     return valid(a) ? String(a) : "—";
   }
+  function backhaulKind(value) {
+    const modes = (Array.isArray(value) ? value : [value]).map(normalize);
+    const wired = modes.some((mode) =>
+      ["wired", "ethernet", "lan"].includes(mode),
+    );
+    const wireless = modes.some((mode) =>
+      /^(?:wireless|wifi|wi-fi|band2_4|band5(?:_[12])?|band6|2[._]4g(?:hz)?|[56]_?g(?:hz)?|wifi_[56]g)$/.test(
+        mode,
+      ),
+    );
+    if (wired === wireless) return "unknown";
+    return wired ? "wired" : "wireless";
+  }
   function reading(hass, item) {
     return numeric(stateVal(hass, item));
   }
@@ -1217,6 +1335,13 @@
     if (mac === "00:00:00:00:00:00" || parseInt(mac.slice(0, 2), 16) % 2)
       return null;
     return mac;
+  }
+  function isIpv4(value) {
+    return (
+      typeof value === "string" &&
+      /^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) &&
+      value.split(".").every((part) => Number(part) <= 255)
+    );
   }
 
   function macOf(entry, hassState) {
@@ -1749,6 +1874,7 @@
                     ? boolAttr(a.internet_online)
                     : null,
             connection,
+            backhaulKind: backhaulKind(a.connection_type),
             clients: get("client_count"),
             cpu: get("cpu_usage"),
             memory: get("mem_usage"),
@@ -1769,6 +1895,30 @@
             a.name.localeCompare(b.name, locale),
         );
       const master = nodes.find((x) => x.master) || nodes[0] || null;
+      const masterSensor = (key) => {
+        if (!master?.master || !entries.selected || entries.multiple)
+          return null;
+        const matches = regs.filter(
+          (row) =>
+            row.entity_id?.startsWith("sensor.") &&
+            !row.disabled_by &&
+            ((master.deviceId &&
+              row.device_id === master.deviceId &&
+              row.translation_key === key) ||
+              (master.mac &&
+                normalize(row.unique_id) === `${master.mac}_${key}`)),
+        );
+        return matches.length === 1
+          ? stateVal(hass, matches[0].entity_id)
+          : null;
+      };
+      const reservationState = masterSensor("address_reservations")?.state;
+      const reservationCount =
+        /^\d+$/.test(reservationState ?? "") &&
+        Number.isSafeInteger(Number(reservationState))
+          ? Number(reservationState)
+          : null;
+      const dhcpMode = masterSensor("operating_mode");
       const clients = stateEntries
         .filter(([, s]) => s.attributes.device_type === "client")
         .map(([id, s]) => {
@@ -1778,6 +1928,8 @@
             id,
             registry,
             reportedMac: a.mac,
+            reservedIp: isIpv4(a.reserved_ip) ? a.reserved_ip : null,
+            reservationKnown: a.reserved_ip === null || isIpv4(a.reserved_ip),
             ip:
               [a.ip, a.ip_address]
                 .find(
@@ -1878,6 +2030,8 @@
         entries,
         nodes,
         master,
+        reservationCount,
+        dhcpMode,
         clients,
         wifi,
         reboot: this._rebootTargets(regs, entries, nodes),
@@ -2065,8 +2219,16 @@
       const canRename =
         this._config.client_rename === true &&
         canCallClientAction(this._hass, CLIENT_RENAME_ACTION);
+      const dhcpEnabled = this._config.client_dhcp_reservations === true;
+      const dhcpWritable =
+        dhcpEnabled && (!data.dhcpMode || data.dhcpMode.state === "router");
+      const canReserve =
+        dhcpWritable && canCallClientAction(this._hass, CLIENT_RESERVE_ACTION);
+      const canRemoveReservation =
+        dhcpWritable &&
+        canCallClientAction(this._hass, CLIENT_REMOVE_RESERVATION_ACTION);
       if (
-        (!canBlock && !canRename) ||
+        (!canBlock && !canRename && !dhcpEnabled) ||
         !this._sections().includes("clients") ||
         this._registryLoading ||
         this._registryConnection !== this._hass.connection ||
@@ -2081,8 +2243,7 @@
         const registry = client.registry;
         if (
           registry?.platform !== DECO_DOMAIN ||
-          registry.config_entry_id !== entry ||
-          (!canBlock && client.online !== true)
+          registry.config_entry_id !== entry
         )
           return [];
         // v4.0.0 uses the client MAC as the tracker unique ID, including for linked devices.
@@ -2093,15 +2254,37 @@
             normalizeClientMac(client.reportedMac) !== mac)
         )
           return [];
+        const key = JSON.stringify([entry, mac]);
+        const rename = canRename && client.online === true;
+        const reserve =
+          canReserve &&
+          client.online === true &&
+          client.reservationKnown &&
+          client.reservedIp === null &&
+          isIpv4(client.ip);
+        const reservationFeedback =
+          dhcpEnabled && this._clientActionFeedback.get(key)?.reservation;
+        const removeReservation =
+          canRemoveReservation && client.reservedIp !== null;
+        if (
+          !canBlock &&
+          !rename &&
+          !reserve &&
+          !removeReservation &&
+          !reservationFeedback
+        )
+          return [];
         return [
           {
             id: client.id,
             name: client.name,
             entry,
             mac,
-            key: JSON.stringify([entry, mac]),
+            key,
             canBlock,
-            canRename: canRename && client.online === true,
+            canRename: rename,
+            canReserve: reserve,
+            canRemoveReservation: removeReservation,
           },
         ];
       });
@@ -2114,6 +2297,69 @@
           client.entry === identity.entry &&
           client.mac === identity.mac,
       );
+    }
+    async _changeClientReservation(button, remove) {
+      const target = this._findClientActionTarget(
+        button.dataset,
+        remove ? "canRemoveReservation" : "canReserve",
+        this._clientActionTargets(this._data()),
+      );
+      const { t } = this._ui;
+      const feedback = this._clientActionFeedback;
+      if (
+        !target ||
+        feedback.get(target.key)?.pending ||
+        !window.confirm(
+          message(remove ? t.confirmRemoveReservation : t.confirmReserveIp, {
+            name: target.name,
+          }),
+        )
+      )
+        return;
+      feedback.set(target.key, {
+        pending: true,
+        message: "running",
+        reservation: true,
+      });
+      this._queueRender();
+      try {
+        const result = await this._hass.callService(
+          DECO_DOMAIN,
+          remove ? CLIENT_REMOVE_RESERVATION_ACTION : CLIENT_RESERVE_ACTION,
+          remove
+            ? { entity_id: target.id, confirm: true }
+            : { entity_id: target.id },
+          undefined,
+          false,
+          true,
+        );
+        const response = result?.response;
+        const alreadyAbsent =
+          remove && response?.changed === false && response.removed_ip === null;
+        const verified = remove
+          ? alreadyAbsent ||
+            (response?.changed === true && isIpv4(response.removed_ip))
+          : isIpv4(response?.reserved_ip);
+        if (!verified) throw new Error();
+        feedback.set(target.key, {
+          message: alreadyAbsent
+            ? "reservationAlreadyAbsent"
+            : remove
+              ? "removeReservationDone"
+              : "reserveIpDone",
+          reservation: true,
+        });
+      } catch (error) {
+        const reason = error?.message || error?.error?.message;
+        feedback.set(target.key, {
+          message: remove ? "removeReservationFailed" : "reserveIpFailed",
+          reason: typeof reason === "string" ? reason : null,
+          error: true,
+          reservation: true,
+        });
+      } finally {
+        this._queueRender();
+      }
     }
     async _setClientBlocked(button, blocked) {
       const target = this._findClientActionTarget(
@@ -2322,6 +2568,11 @@
         this._setClientBlocked(b, a === "block-client");
       } else if (a === "rename-client") {
         this._openClientRename(b);
+      } else if (
+        a === "reserve-client-ip" ||
+        a === "remove-client-reservation"
+      ) {
+        this._changeClientReservation(b, a === "remove-client-reservation");
       } else if (a === "wifi-monitor") {
         this._openWifiMonitor();
       } else if (a === "wifi-switch") {
@@ -2366,8 +2617,28 @@
       const { t } = this._ui;
       return `<span class="status ${value === true ? "ok" : value === false ? "bad" : "unknown"}"><i></i>${esc(value === true ? yes : value === false ? no : t.unknown)}</span>`;
     }
-    _metric(label, value, icon) {
-      return `<div class="metric"><span class="metric-icon">${ico(icon, 22)}</span><div><small title="${esc(label)}">${esc(label)}</small><strong title="${esc(value)}">${esc(value)}</strong></div></div>`;
+    _metric(label, value, icon, wrap = false) {
+      return `<div class="metric${wrap ? " metric-wrap" : ""}"><span class="metric-icon">${ico(icon, 22)}</span><div><small title="${esc(label)}">${esc(label)}</small><strong title="${esc(value)}">${esc(value)}</strong></div></div>`;
+    }
+    _backhaulSummary(d) {
+      const { t, number } = this._ui;
+      const counts = { wired: 0, wireless: 0, unknown: 0 };
+      for (const node of d.nodes) {
+        if (node !== d.master) counts[node.backhaulKind]++;
+      }
+      const labels = [
+        [t.backhaulWired, counts.wired],
+        [t.backhaulWireless, counts.wireless],
+        [t.backhaulUnknown, counts.unknown],
+      ];
+      return (
+        labels
+          .filter(([, count]) => count > 0)
+          .map(([label, count]) =>
+            message(label, { count: number.format(count) }),
+          )
+          .join(" · ") || "—"
+      );
     }
     _rebootTargets(regs, entries, nodes) {
       const hass = this._hass;
@@ -2560,9 +2831,15 @@
       const internet = `${ico("earth", 15)} Internet ${this._statusPill(d.internet)}`;
       const nodeButton = (n, root, position = "") => {
         const current = n.id === this._selectedNode;
-        const type = root ? t.mainDeco : n.connection;
+        const unknownParent = !root && !parents.get(n);
+        const ethernetBackhaul = unknownParent && n.backhaulKind === "wired";
+        const type = root
+          ? t.mainDeco
+          : ethernetBackhaul
+            ? t.ethernetBackhaul
+            : n.connection;
         const id = esc(n.id);
-        return `<button type="button" data-action="node" data-id="${id}" aria-label="${esc(message(t.nodeDetails, { name: n.name }))}" aria-describedby="link-${id} status-${id}" aria-expanded="${current}" class="node ${root ? "root" : ""} ${current ? "selected" : ""} ${n.online === false ? "offline" : ""}" ${position}><span class="cylinder" aria-hidden="true"></span><span class="node-label"><b title="${esc(n.name)}">${esc(n.name)}</b><span id="link-${id}" class="node-type">${esc(type)}${!root && !parents.get(n) ? `<span class="node-link-unknown">${t.unknownNodeLink}</span>` : ""}</span></span><span id="status-${id}" class="node-info">${this._statusPill(n.online)}<small>${countLabel(n.clientsCount, t.client, t.clientCount)}</small></span></button>`;
+        return `<button type="button" data-action="node" data-id="${id}" aria-label="${esc(message(t.nodeDetails, { name: n.name }))}" aria-describedby="link-${id} status-${id}" aria-expanded="${current}" class="node ${root ? "root" : ""} ${current ? "selected" : ""} ${n.online === false ? "offline" : ""}" ${position}><span class="cylinder" aria-hidden="true"></span><span class="node-label"><b title="${esc(n.name)}">${esc(n.name)}</b><span id="link-${id}" class="node-type">${esc(type)}${unknownParent && !ethernetBackhaul ? `<span class="node-link-unknown">${t.unknownNodeLink}</span>` : ""}</span></span><span id="status-${id}" class="node-info">${this._statusPill(n.online)}<small>${countLabel(n.clientsCount, t.client, t.clientCount)}</small></span></button>`;
       };
       const controls = this._rebootControls(
         d.reboot.mesh,
@@ -2649,6 +2926,12 @@
       );
       const line = (l, v) =>
         `<div><small>${esc(l)}</small><b>${esc(v)}</b></div>`;
+      const reservations =
+        n === d.master &&
+        this._config.show_dhcp_reservation_count === true &&
+        d.reservationCount !== null
+          ? line(t.dhcpReservations, field(d.reservationCount))
+          : "";
       const remaining = Math.max(0, n.associated.length - CLIENT_PREVIEW_LIMIT);
       const listed = this._showAllClients
         ? n.associated
@@ -2659,13 +2942,13 @@
             `<span class="client-chip">${ico("cellphone-link", 14)}${esc(c.name)}</span>`,
         )
         .join("");
-      return `<section class="detail-panel" tabindex="-1" aria-labelledby="deco-detail-name"><div class="section-head"><h3 id="deco-detail-name">${ico("router-wireless", 17)} ${esc(n.name)}</h3><div class="detail-actions">${reboot.button}<button type="button" class="tiny-btn detail-icon" data-action="clear-node" aria-label="${t.detailsClose}">${ico("close", 17)}</button></div></div>${reboot.feedback}<div class="detail-grid">${line(t.status, n.online === true ? t.online : n.online === false ? t.offline : "—")}${line(t.backhaul, n.master ? t.mainDeco : n.connection)}${line("CPU", field(n.cpu, t.percent))}${line(t.memory, field(n.memory, t.percent))}${line(t.backhaulSpeed, field(n.backhaulSpeed, " Mbit/s"))}${line(t.backhaulMax, field(n.backhaulMax, " Mbit/s"))}${line(t.model, n.model || "—")}${line(t.connected, n.clientsCount == null ? "—" : n.clientsCount)}</div>${clients ? `<div class="client-chips">${clients}${remaining ? `<button type="button" class="tiny-btn" data-action="toggle-clients" aria-expanded="${this._showAllClients}">${this._showAllClients ? t.fewer : message(t.more, { count: remaining })}</button>` : ""}</div>` : ""}</section>`;
+      return `<section class="detail-panel" tabindex="-1" aria-labelledby="deco-detail-name"><div class="section-head"><h3 id="deco-detail-name">${ico("router-wireless", 17)} ${esc(n.name)}</h3><div class="detail-actions">${reboot.button}<button type="button" class="tiny-btn detail-icon" data-action="clear-node" aria-label="${t.detailsClose}">${ico("close", 17)}</button></div></div>${reboot.feedback}<div class="detail-grid">${line(t.status, n.online === true ? t.online : n.online === false ? t.offline : "—")}${line(t.backhaul, n.master ? t.mainDeco : n.connection)}${line("CPU", field(n.cpu, t.percent))}${line(t.memory, field(n.memory, t.percent))}${line(t.backhaulSpeed, field(n.backhaulSpeed, " Mbit/s"))}${line(t.backhaulMax, field(n.backhaulMax, " Mbit/s"))}${line(t.model, n.model || "—")}${line(t.connected, n.clientsCount == null ? "—" : n.clientsCount)}${reservations}</div>${clients ? `<div class="client-chips">${clients}${remaining ? `<button type="button" class="tiny-btn" data-action="toggle-clients" aria-expanded="${this._showAllClients}">${this._showAllClients ? t.fewer : message(t.more, { count: remaining })}</button>` : ""}</div>` : ""}</section>`;
     }
     _nodesPanel(d) {
       const { t, field } = this._ui;
       return `<section class="panel"><div class="section-head"><h3>${ico("access-point-network", 19)} ${t.nodeStatus}</h3><small>${t.cpuPerNode}</small></div><div class="node-table"><div class="node-table-head"><span>Deco</span><span>${t.clients}</span><span>CPU</span><span>RAM</span><span>${t.backhaul}</span></div>${d.nodes.map((n) => `<button type="button" class="node-table-row" data-action="node" data-id="${esc(n.id)}"><span class="name-cell"><i class="dot ${n.online === true ? "on" : n.online === false ? "off" : ""}"></i>${esc(n.name)}</span><span>${n.clientsCount == null ? "—" : esc(n.clientsCount)}</span><span>${field(n.cpu, t.percent)}</span><span>${field(n.memory, t.percent)}</span><span>${esc(n.master ? t.main : n.connection)}</span></button>`).join("")}</div></section>`;
     }
-    _clientActions(client) {
+    _clientActions(client, directory = false) {
       const { t } = this._ui;
       const feedback = this._clientActionFeedback.get(client.key);
       const details = feedback?.reason || t[feedback?.reasonKey];
@@ -2676,6 +2959,10 @@
       if (client.canBlock)
         actions.push(["block-client", t.block], ["unblock-client", t.unblock]);
       if (client.canRename) actions.push(["rename-client", t.rename]);
+      if (directory && client.canReserve)
+        actions.push(["reserve-client-ip", t.reserveIp]);
+      if (directory && client.canRemoveReservation)
+        actions.push(["remove-client-reservation", t.removeReservation]);
       const buttons = actions
         .map(
           ([action, label]) =>
@@ -2686,8 +2973,11 @@
     }
     _clientControlsPanel(targets) {
       const { t, locale } = this._ui;
-      if (!targets.length) return "";
-      const rows = [...targets]
+      const controls = targets.filter(
+        (client) => client.canBlock || client.canRename,
+      );
+      if (!controls.length) return "";
+      const rows = controls
         .sort((a, b) => String(a.name).localeCompare(String(b.name), locale))
         .map(
           (client) =>
@@ -2841,7 +3131,7 @@
         );
         if (
           query &&
-          ![client.name, client.ip, mac].some((value) =>
+          ![client.name, client.ip, client.reservedIp, mac].some((value) =>
             normalize(value).includes(query),
           ) &&
           !(searchMac && normalize(mac).replace(/:/g, "").includes(macQuery))
@@ -2851,8 +3141,8 @@
         rows.push(`<li class="directory-row">
           <div class="directory-row-head"><b>${esc(client.name)}</b>${this._statusPill(client.online)}</div>
           <div class="directory-network"><span>${esc(type)}</span>${deco ? `<button type="button" class="tiny-btn directory-deco" data-action="client-deco" data-client="${esc(client.id)}" data-id="${esc(deco.id)}" aria-label="${esc(message(t.nodeDetails, { name: deco.name }))}">${esc(deco.name)}</button>` : ""}</div>
-          <dl class="directory-addresses"><div><dt>MAC</dt><dd>${esc(mac || "—")}</dd></div><div><dt>IP</dt><dd>${esc(client.ip || "—")}</dd></div></dl>
-          ${target ? this._clientActions(target) : ""}
+          <dl class="directory-addresses"><div><dt>MAC</dt><dd>${esc(mac || "—")}</dd></div><div><dt>${client.reservationKnown ? t.currentIp : "IP"}</dt><dd>${esc(client.ip || "—")}</dd></div>${client.reservationKnown ? `<div><dt>${t.reservedIp}</dt><dd>${esc(client.reservedIp || "—")}</dd></div>` : ""}</dl>
+          ${target ? this._clientActions(target, true) : ""}
         </li>`);
       }
       const count = message(t.clientMatches, {
@@ -3772,7 +4062,7 @@
         const health = `<div class="health-strip">
           ${this._metric(t.mainCpu, field(d.master?.cpu, t.percent), "chip")}
           ${this._metric(t.memory, field(d.master?.memory, t.percent), "memory")}
-          ${this._metric(t.backhaul, field(d.master?.backhaulSpeed, " Mbit/s"), "lan-connect")}
+          ${this._metric(t.backhaul, this._backhaulSummary(d), "lan-connect", true)}
           ${this._metric(t.response, duration(d.response), "timer-outline")}
         </div>`;
         const traffic = section("traffic", this._trafficPanel(d));
@@ -3951,11 +4241,12 @@
     .directory-network{color:#b9d8e2;font-size:12px;margin:5px 0}
     .directory-deco{max-width:65%;min-height:32px;text-align:right;font-size:12px}
     .directory-addresses{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 0;font-size:12px}
+    .directory-addresses:has(>div:nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr))}
     .directory-addresses dt{color:#a7c7d7;font-size:10px}
     .directory-addresses dd{margin:2px 0 0;font-family:ui-monospace,monospace;user-select:text}
     .directory-row .client-control-actions{justify-content:flex-start;margin-top:8px}
     .directory-empty{padding:12px 0;color:#b9d8e2}
-    @media(max-width:440px){.client-directory{padding:12px}.client-directory button{min-height:40px}.directory-addresses{grid-template-columns:1fr}}
+    @media(max-width:440px){.client-directory{padding:12px}.client-directory button{min-height:40px}.directory-addresses,.directory-addresses:has(>div:nth-child(3)){grid-template-columns:1fr}}
     .wifi-monitor-links,.wifi-lab-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
     .wifi-monitor-links{align-items:center}.wifi-selected-mesh{font-size:11px;color:#a9c9d4;overflow-wrap:anywhere;min-width:0}.wifi-selected-mesh b{color:#e6ffff}
     .wifi-switch{display:flex;flex:none;align-items:center;gap:6px;min-height:32px;padding:3px 2px;border:0;background:none;color:#bed5df;font-size:10px}
@@ -4061,6 +4352,7 @@
     .wide .traffic-panel .empty-small{min-height:65px}
     .mesh-secondary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:12px;margin-top:12px}
     .diagnostics-body .health-strip{grid-column:1/-1;margin:0}
+    .metric-wrap strong{white-space:normal;overflow-wrap:anywhere;line-height:1.25;font-size:13px}
     .diagnostics:has(.mesh-health-panel){container:deco-diagnostics / inline-size}
     .mesh-health-panel{grid-column:1/-1}
     .mesh-health-panel .section-head{flex-wrap:wrap}
@@ -4130,6 +4422,8 @@
       const capabilitiesChanged = [
         CLIENT_BLOCK_ACTION,
         CLIENT_RENAME_ACTION,
+        CLIENT_RESERVE_ACTION,
+        CLIENT_REMOVE_RESERVATION_ACTION,
       ].some(
         (action) =>
           canCallClientAction(this._hass, action) !==
@@ -4200,9 +4494,13 @@
         t.checked ? set.add(t.name) : set.delete(t.name);
         next.sections = DEFAULT_SECTIONS.filter((s) => set.has(s));
       } else if (
-        ["client_controls", "client_rename", "mesh_health_check"].includes(
-          t.name,
-        )
+        [
+          "client_controls",
+          "client_rename",
+          "mesh_health_check",
+          "client_dhcp_reservations",
+          "show_dhcp_reservation_count",
+        ].includes(t.name)
       )
         next[t.name] = t.checked;
       else if (t.name === "history_hours") next[t.name] = Number(t.value);
@@ -4225,6 +4523,11 @@
       if (c.entry_id && !entries.some(({ id }) => id === c.entry_id))
         entries.push({ id: c.entry_id, name: c.entry_id });
       const meshHealthSetting = `<label class="control-setting"><input type="checkbox" name="mesh_health_check" ${c.mesh_health_check === true ? "checked" : ""}/> ${t.showMeshHealth}</label>`;
+      const canManageDhcp = [
+        CLIENT_RESERVE_ACTION,
+        CLIENT_REMOVE_RESERVATION_ACTION,
+      ].some((action) => canCallClientAction(this._hass, action));
+      const dhcpSettings = `<label class="control-setting"><input type="checkbox" name="show_dhcp_reservation_count" ${c.show_dhcp_reservation_count === true ? "checked" : ""}/> ${t.showDhcpCount}</label>${canManageDhcp || c.client_dhcp_reservations === true ? `<label class="control-setting"><input type="checkbox" name="client_dhcp_reservations" ${c.client_dhcp_reservations === true ? "checked" : ""}/> ${t.allowDhcpReserve}</label>` : ""}`;
       const entryOptions = entries
         .map(({ id, name }) => {
           const duplicate = entries.some(
@@ -4240,7 +4543,7 @@
           `<option value="${view}" ${c.view === view ? "selected" : ""}>${t[view]}</option>`,
       ).join(
         "",
-      )}</select></label><label>${t.meshEntry}<select name="entry_id"><option value="">${t.firstEntry}</option>${entryOptions}</select></label><label>${t.historyRange}<select name="history_hours">${[1, 6, 24].map((h) => `<option value="${h}" ${Number(c.history_hours || 1) === h ? "selected" : ""}>${historyLength(h, t)}</option>`).join("")}</select></label>${canCallClientAction(this._hass, CLIENT_BLOCK_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_controls" ${c.client_controls === true ? "checked" : ""}/> ${t.allowBlock}</label>` : ""}${canCallClientAction(this._hass, CLIENT_RENAME_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_rename" ${c.client_rename === true ? "checked" : ""}/> ${t.allowRename}</label>` : ""}${meshHealthSetting}<label>${t.editorSections}</label><div class="checks">${Object.entries(
+      )}</select></label><label>${t.meshEntry}<select name="entry_id"><option value="">${t.firstEntry}</option>${entryOptions}</select></label><label>${t.historyRange}<select name="history_hours">${[1, 6, 24].map((h) => `<option value="${h}" ${Number(c.history_hours || 1) === h ? "selected" : ""}>${historyLength(h, t)}</option>`).join("")}</select></label>${canCallClientAction(this._hass, CLIENT_BLOCK_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_controls" ${c.client_controls === true ? "checked" : ""}/> ${t.allowBlock}</label>` : ""}${canCallClientAction(this._hass, CLIENT_RENAME_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_rename" ${c.client_rename === true ? "checked" : ""}/> ${t.allowRename}</label>` : ""}${meshHealthSetting}${dhcpSettings}<label>${t.editorSections}</label><div class="checks">${Object.entries(
         SECTION_KEYS,
       )
         .map(
@@ -4264,5 +4567,5 @@
       },
       preview: true,
     });
-  console.info(`%c ${CARD_NAME} v3.3.0 `, "background:#008a80;color:white;");
+  console.info(`%c ${CARD_NAME} v3.4.0 `, "background:#008a80;color:white;");
 })();
