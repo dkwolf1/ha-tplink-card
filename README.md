@@ -97,6 +97,16 @@ This updates the name on the Deco and preserves the Home Assistant entity ID. Th
 
 ![English client rename dialog with an example name and a confirmation button](docs/screenshots/client-rename-en.png)
 
+### Deco LED status and controls
+
+**Compatibility.** This feature is available in card v3.5.0 and uses the LED support prepared for ha-deco v4.9.0. Availability depends on what the installed integration reports for each Deco.
+
+With a compatible [ha-deco](https://github.com/dkwolf1/ha-deco) build that exposes the LED mode sensor, the mesh diagram shows a lamp on each Deco with LED data. Select a Deco to see **LED** in its details. The panel shows **Always on**, **Always off**, **Scheduled off** with the reported times, or **Follows main Deco**. The indicator shows the expected state from the configured mode and schedule in the Home Assistant time zone.
+
+Sign in as a Home Assistant administrator to use **Change LED**. Enable LED control in the integration and, if you have multiple meshes, select the intended **Mesh installation**. The card offers the modes for which the integration provides an action and reports `can_control: true` for the selected Deco. Select the new mode, enter both off times for a schedule, and confirm. Schedules can span midnight. A supported main Deco can be changed too, and its followers inherit the setting. The card updates when Home Assistant reports the new setting.
+
+[LED instructions in the wiki](https://github.com/dkwolf1/ha-tplink-card/wiki/Installation#deco-led-status-and-controls)
+
 ### Restart a Deco or the mesh
 
 Home Assistant administrators can use the restart icon in a Deco's details or open **Manage** above the mesh diagram to restart the whole mesh. Enable **Reboot Deco** for the device or **Reboot mesh** on the main Deco in Home Assistant first. The card shows an action when the matching entity is enabled and available in the selected integration entry. The published ha-deco v4.2.0 release does not include the restart entities. [Wiki instructions](https://github.com/dkwolf1/ha-tplink-card/wiki/Installation#restart-a-deco-or-the-mesh)
@@ -240,6 +250,16 @@ client_rename: true
 Laat **Clients** zichtbaar. Kies bij meerdere meshes **Mesh-installatie** in de kaarteditor of stel `entry_id` in via YAML. Open als Home Assistant-beheerder **Clientbeheer**, kies **Hernoemen** bij een verbonden client, voer een naam van maximaal 32 UTF-8-bytes in en kies **Hernoemen bevestigen**. De kaart toont de optie alleen als ze de juiste mesh en het MAC-adres kan verifiëren.
 
 De naam wijzigt op de Deco en de Home Assistant-entiteits-ID blijft gelijk. De kaart toont een eventuele fout en geeft de nieuwe naam weer zodra Home Assistant die doorgeeft. [Bekijk het hernoemvenster](docs/screenshots/client-rename.png)
+
+### Deco-leds bekijken en wijzigen
+
+**Compatibiliteit.** Deze functie is beschikbaar vanaf kaartversie v3.5.0 en gebruikt de ledondersteuning die is voorbereid voor ha-deco v4.9.0. De geïnstalleerde integratie bepaalt per Deco welke gegevens en bediening beschikbaar zijn.
+
+Met een compatibele [ha-deco](https://github.com/dkwolf1/ha-deco)-build die de ledstandsensor levert, toont het meshdiagram een lampje op elke Deco met ledgegevens. Selecteer een Deco en bekijk **Led** in de details. Je ziet **Altijd aan**, **Altijd uit**, **Gepland uit** met de gemelde tijden of **Volgt hoofd-Deco**. Het lampje toont de verwachte stand op basis van de instelling en het schema in de tijdzone van Home Assistant.
+
+Meld je aan als Home Assistant-beheerder om **Led wijzigen** te gebruiken. Zet ledbediening aan in de integratie en kies bij meerdere meshes de gewenste **Mesh-installatie**. De kaart toont de standen waarvoor de integratie een actie aanbiedt en `can_control: true` meldt voor de gekozen Deco. Kies de nieuwe stand, vul bij een schema beide tijden in en bevestig. Het schema kan over middernacht lopen. Je kunt ook een ondersteunde hoofd-Deco wijzigen. Deco’s die hem volgen nemen de instelling over. De kaart werkt de weergave bij zodra Home Assistant de nieuwe instelling meldt.
+
+[Led-instructies in de wiki](https://github.com/dkwolf1/ha-tplink-card/wiki/Installatie#deco-leds-bekijken-en-wijzigen)
 
 ### Een Deco of de mesh herstarten
 

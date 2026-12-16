@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.5.0
+
+- Show a per-Deco LED indicator in the mesh diagram. The detail panel shows the configured mode, off times and settings inherited from the main Deco. Scheduled indicators use the Home Assistant time zone and support overnight schedules.
+- Add confirmed LED changes for Home Assistant administrators when the integration exposes the relevant action and reports that the selected Deco can be controlled. Changes to the main Deco also apply to nodes that follow it.
+- Support English, Dutch, German and French. The LED feature uses the sensors and actions prepared for ha-deco v4.9.0 and adapts to the capabilities reported by the integration.
+
 ## 3.4.0
 
 - Show **Ethernet backhaul** for wired satellites whose upstream Deco is unknown. The mesh diagram draws links from the reported topology.

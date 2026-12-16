@@ -1,5 +1,5 @@
 /*
- * ha-tplink-card v3.4.0
+ * ha-tplink-card v3.5.0
  * Home Assistant Lovelace card for compatible tplink_deco integrations.
  * No external dependencies, no direct modem credentials/API calls.
  * MIT License - 2026
@@ -29,6 +29,10 @@
   "use strict";
   const CARD_TYPE = "tplink-deco-mesh-card";
   const CARD_NAME = "ha-tplink-card";
+  const LED_MODE_ACTION = "set_deco_led";
+  const LED_SCHEDULE_ACTION = "set_deco_led_schedule";
+  const LED_MODES = ["always_on", "always_off", "scheduled_off"];
+  const LED_TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
   const DECO_DOMAIN = "tplink_deco";
   const MESH_HEALTH_ACTION = "check_mesh_health";
   const MESH_HEALTH_SENSOR_KEY = "mesh_health_last_check";
@@ -257,6 +261,68 @@
       "Fermer les détails",
     ],
     meshManagement: ["Manage", "Beheer", "Verwalten", "Gérer"],
+    led: ["LED", "Led", "LED", "LED"],
+    ledOn: ["LED on", "Led aan", "LED an", "LED allumée"],
+    ledOff: ["LED off", "Led uit", "LED aus", "LED éteinte"],
+    ledUnknown: [
+      "LED state unknown",
+      "Ledstatus onbekend",
+      "LED-Status unbekannt",
+      "État de la LED inconnu",
+    ],
+    always_on: ["Always on", "Altijd aan", "Immer an", "Toujours allumée"],
+    always_off: ["Always off", "Altijd uit", "Immer aus", "Toujours éteinte"],
+    scheduled_off: [
+      "Scheduled off",
+      "Gepland uit",
+      "Nach Zeitplan aus",
+      "Extinction programmée",
+    ],
+    follows_main: [
+      "Follows main Deco",
+      "Volgt hoofd-Deco",
+      "Folgt dem Haupt-Deco",
+      "Suit le Deco principal",
+    ],
+    ledChange: ["Change LED", "Led wijzigen", "LED ändern", "Modifier la LED"],
+    ledPrompt: [
+      "Confirm the LED setting for {name}.",
+      "Bevestig de ledinstelling voor {name}.",
+      "LED-Einstellung für {name} bestätigen.",
+      "Confirmez le réglage de la LED pour {name}.",
+    ],
+    ledMainEffect: [
+      "Decos that follow the main Deco will use this setting too.",
+      "Deco’s die de hoofd-Deco volgen, nemen deze instelling over.",
+      "Decos, die dem Haupt-Deco folgen, übernehmen diese Einstellung.",
+      "Les Deco qui suivent le Deco principal appliqueront aussi ce réglage.",
+    ],
+    ledFrom: ["Off from", "Uit vanaf", "Aus ab", "Éteinte à partir de"],
+    ledUntil: ["Off until", "Uit tot", "Aus bis", "Éteinte jusqu’à"],
+    ledConfirm: [
+      "Confirm change",
+      "Wijziging bevestigen",
+      "Änderung bestätigen",
+      "Confirmer la modification",
+    ],
+    ledWaiting: [
+      "Request sent. The card updates when Home Assistant reports the setting.",
+      "Verzoek verstuurd. De kaart wijzigt zodra Home Assistant de instelling meldt.",
+      "Anfrage gesendet. Die Karte aktualisiert sich, sobald Home Assistant die Einstellung meldet.",
+      "Demande envoyée. La carte se met à jour lorsque Home Assistant signale le réglage.",
+    ],
+    ledFailed: [
+      "LED change failed.",
+      "Led wijzigen mislukt.",
+      "LED konnte nicht geändert werden.",
+      "Échec de la modification de la LED.",
+    ],
+    ledUnavailable: [
+      "LED controls are no longer available for this Deco.",
+      "Ledbediening is voor deze Deco niet meer beschikbaar.",
+      "Die LED-Steuerung ist für diesen Deco nicht mehr verfügbar.",
+      "Le réglage de la LED n’est plus disponible pour ce Deco.",
+    ],
     rebootDeco: [
       "Restart {name}…",
       "{name} herstarten…",
@@ -1309,7 +1375,7 @@
   function reading(hass, item) {
     return numeric(stateVal(hass, item));
   }
-  function canCallClientAction(hass, action) {
+  function canCallDecoAction(hass, action) {
     return (
       hass?.user?.is_admin === true &&
       hass.connected !== false &&
@@ -1317,6 +1383,23 @@
       typeof hass.callService === "function"
     );
   }
+  function ledScheduleState(from, until, timeZone) {
+    if (!from || !until || from === until || !timeZone) return "unknown";
+    try {
+      const now = new Intl.DateTimeFormat("en-GB", {
+        timeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).format(new Date());
+      const off =
+        from < until ? now >= from && now < until : now >= from || now < until;
+      return off ? "off" : "on";
+    } catch {
+      return "unknown";
+    }
+  }
+
   function meshHealthReport(result, timestamp = result?.checked_at) {
     const time = Date.parse(timestamp);
     if (
@@ -1504,6 +1587,8 @@
       this._clientActionFeedback = new Map();
       this._wifiSwitchFeedback = new Map();
       this._clientRenameDialog = null;
+      this._ledDialog = null;
+      this._hasLedSchedule = false;
       this._clientDirectory = null;
       this._wifiDialog = null;
       this._wifiTimer = null;
@@ -1549,10 +1634,10 @@
       );
     }
     connectedCallback() {
-      this._freshnessTimer = setInterval(
-        () => this._refreshUpdateMark(),
-        10_000,
-      );
+      this._freshnessTimer = setInterval(() => {
+        if (this._hasLedSchedule) this._queueRender();
+        else this._refreshUpdateMark();
+      }, 10_000);
       this._resizeObserver?.observe(this);
       this._ensureDecoIcon();
       this._watchRegistry();
@@ -1565,6 +1650,7 @@
       this._unwatchRegistry();
       this._clearDecoIcon();
       this._clientRenameDialog?.element.close();
+      this._ledDialog?.close();
       this._clientDirectory?.element.close();
       this._wifiDialog?.element.close();
       this._clearReboot();
@@ -1578,6 +1664,7 @@
         );
       if (this._config.entry_id !== config.entry_id) {
         this._clearReboot();
+        this._ledDialog?.close();
         this._clientDirectory?.element.close();
       }
       if (
@@ -1603,6 +1690,7 @@
         this._clientActionFeedback = new Map();
         this._wifiSwitchFeedback = new Map();
         this._clientRenameDialog?.element.close();
+        this._ledDialog?.close();
         this._clientDirectory?.element.close();
         this._wifiDialog?.element.close();
       }
@@ -1613,6 +1701,7 @@
       }
       if (this._ui !== hassUi(value)) {
         this._clientRenameDialog?.element.close();
+        this._ledDialog?.close();
         this._clientDirectory?.element.close();
       }
       this._hass = value;
@@ -1895,6 +1984,7 @@
             a.name.localeCompare(b.name, locale),
         );
       const master = nodes.find((x) => x.master) || nodes[0] || null;
+      this._decoLeds(regs, entries, nodes);
       const masterSensor = (key) => {
         if (!master?.master || !entries.selected || entries.multiple)
           return null;
@@ -2215,18 +2305,18 @@
       const entry = data.entries.selected;
       const canBlock =
         this._config.client_controls === true &&
-        canCallClientAction(this._hass, CLIENT_BLOCK_ACTION);
+        canCallDecoAction(this._hass, CLIENT_BLOCK_ACTION);
       const canRename =
         this._config.client_rename === true &&
-        canCallClientAction(this._hass, CLIENT_RENAME_ACTION);
+        canCallDecoAction(this._hass, CLIENT_RENAME_ACTION);
       const dhcpEnabled = this._config.client_dhcp_reservations === true;
       const dhcpWritable =
         dhcpEnabled && (!data.dhcpMode || data.dhcpMode.state === "router");
       const canReserve =
-        dhcpWritable && canCallClientAction(this._hass, CLIENT_RESERVE_ACTION);
+        dhcpWritable && canCallDecoAction(this._hass, CLIENT_RESERVE_ACTION);
       const canRemoveReservation =
         dhcpWritable &&
-        canCallClientAction(this._hass, CLIENT_REMOVE_RESERVATION_ACTION);
+        canCallDecoAction(this._hass, CLIENT_REMOVE_RESERVATION_ACTION);
       if (
         (!canBlock && !canRename && !dhcpEnabled) ||
         !this._sections().includes("clients") ||
@@ -2573,6 +2663,8 @@
         a === "remove-client-reservation"
       ) {
         this._changeClientReservation(b, a === "remove-client-reservation");
+      } else if (a === "edit-led") {
+        this._openLedDialog(b);
       } else if (a === "wifi-monitor") {
         this._openWifiMonitor();
       } else if (a === "wifi-switch") {
@@ -2639,6 +2731,213 @@
           )
           .join(" · ") || "—"
       );
+    }
+    _decoLeds(regs, entries, nodes) {
+      const sensors = new Map();
+      for (const row of regs) {
+        if (
+          row.platform !== DECO_DOMAIN ||
+          !row.device_id ||
+          row.disabled_by ||
+          !row.entity_id?.startsWith("sensor.") ||
+          row.translation_key !== "led_mode"
+        )
+          continue;
+        // Ambiguous device mappings are ignored.
+        sensors.set(row.device_id, sensors.has(row.device_id) ? null : row);
+      }
+      const hass = this._hass;
+      const readLed = (node) => {
+        const row = sensors.get(node.deviceId);
+        const entity = stateVal(hass, row?.entity_id);
+        if (!entity || ![...LED_MODES, "follows_main"].includes(entity.state))
+          return null;
+        const attrs = entity.attributes || {};
+        return {
+          entityId: row.entity_id,
+          mode: entity.state,
+          mainMode: LED_MODES.includes(attrs.main_mode)
+            ? attrs.main_mode
+            : null,
+          from:
+            typeof attrs.off_from === "string" && LED_TIME.test(attrs.off_from)
+              ? attrs.off_from
+              : null,
+          until:
+            typeof attrs.off_until === "string" &&
+            LED_TIME.test(attrs.off_until)
+              ? attrs.off_until
+              : null,
+          writable:
+            entity.state !== "follows_main" &&
+            !entries.multiple &&
+            entries.selected === row.config_entry_id &&
+            this._registryConnection === hass.connection &&
+            !this._registryLoading &&
+            attrs.can_control === true,
+        };
+      };
+      for (const node of nodes) node.led = readLed(node);
+      const mains = nodes.filter((node) => node.master);
+      const mainLed = mains.length === 1 ? mains[0].led : null;
+      for (const node of nodes) {
+        const led = node.led;
+        if (!led) continue;
+        const mode = led.mode === "follows_main" ? led.mainMode : led.mode;
+        if (
+          led.mode === "follows_main" &&
+          mode === "scheduled_off" &&
+          mainLed?.mode === mode &&
+          !led.from &&
+          !led.until
+        ) {
+          led.from = mainLed.from;
+          led.until = mainLed.until;
+        }
+        led.state =
+          mode === "scheduled_off"
+            ? ledScheduleState(led.from, led.until, hass.config?.time_zone)
+            : { always_on: "on", always_off: "off" }[mode] || "unknown";
+        led.scheduled = mode === "scheduled_off";
+      }
+    }
+    _ledWritableModes(led) {
+      return led?.writable
+        ? LED_MODES.filter((mode) =>
+            canCallDecoAction(
+              this._hass,
+              mode === "scheduled_off" ? LED_SCHEDULE_ACTION : LED_MODE_ACTION,
+            ),
+          )
+        : [];
+    }
+    _ledDetails(node) {
+      const { t } = this._ui;
+      const led = node.led;
+      if (!led) return "";
+      const schedule = [led.from || "—", led.until || "—"].join(" – ");
+      const inherited =
+        led.mode === "follows_main" && led.mainMode
+          ? ` · ${t[led.mainMode]}`
+          : "";
+      const edit = this._ledWritableModes(led).length
+        ? `<button type="button" class="tiny-btn" data-action="edit-led" data-id="${esc(node.id)}" aria-haspopup="dialog">${ico("pencil-outline", 16)} ${t.ledChange}</button>`
+        : "";
+      return `<section class="led-details" aria-labelledby="deco-led-title"><div><h4 id="deco-led-title">${ico("led-outline", 16)} ${t.led}</h4><span>${t[led.mode]}${inherited}</span>${led.scheduled ? ` <span class="led-schedule">${schedule}</span>` : ""}</div>${edit}</section>`;
+    }
+    _openLedDialog(button) {
+      if (this._ledDialog) return;
+      const data = this._data();
+      const node = data.nodes.find((node) => node.id === button.dataset.id);
+      if (node?.id !== this._selectedNode) return;
+      const modes = this._ledWritableModes(node?.led);
+      if (!modes.length) return;
+      const { t, language } = this._ui;
+      const element = document.createElement("dialog");
+      element.className = "client-rename-dialog deco-led-dialog";
+      element.lang = language;
+      element.setAttribute("aria-labelledby", "deco-led-dialog-title");
+      element.innerHTML = `<form>
+        <h3 id="deco-led-dialog-title">${t.ledChange}</h3>
+        <p>${esc(message(t.ledPrompt, { name: node.name }))}</p>
+        ${node.master ? `<p><small>${t.ledMainEffect}</small></p>` : ""}
+        <select name="mode" aria-label="${t.led}" autofocus required><option value="" disabled selected>—</option>${modes.map((mode) => `<option value="${mode}">${t[mode]}</option>`).join("")}</select>
+        <div class="led-times">
+          <label>${t.ledFrom}<input type="time" name="from" required></label>
+          <label>${t.ledUntil}<input type="time" name="until" required></label>
+        </div>
+        <p class="client-rename-error" role="alert"></p>
+        <p role="status"></p>
+        <div class="client-control-actions">
+          <button type="button" class="tiny-btn">${t.cancel}</button>
+          <button type="submit" class="tiny-btn">${t.ledConfirm}</button>
+        </div>
+      </form>`;
+      const form = element.querySelector("form");
+      const { mode, from, until } = form.elements;
+      const times = form.querySelector(".led-times");
+      const cancel = form.querySelector('[type="button"]');
+      const confirm = form.querySelector('[type="submit"]');
+      const alert = form.querySelector('[role="alert"]');
+      const status = form.querySelector('[role="status"]');
+      const setScheduleFields = () => {
+        times.hidden = mode.value !== "scheduled_off";
+        from.disabled = until.disabled = times.hidden;
+      };
+      const currentMode = node.led.mode;
+      if (modes.includes(currentMode)) mode.value = currentMode;
+      from.value = node.led.from || "";
+      until.value = node.led.until || "";
+      setScheduleFields();
+      mode.addEventListener("change", setScheduleFields);
+      cancel.addEventListener("click", () => element.close());
+      element.addEventListener("cancel", (event) => {
+        if (cancel.disabled) event.preventDefault();
+      });
+      element.addEventListener("close", () => {
+        element.remove();
+        if (this._ledDialog !== element) return;
+        this._ledDialog = null;
+        if (this._selectedNode === node.id)
+          this._content
+            .querySelector('[data-action="edit-led"]')
+            ?.focus({ preventScroll: true });
+      });
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (confirm.disabled || !element.open) return;
+        const current = this._data();
+        const target = current.nodes.find((item) => item.id === node.id);
+        const selected = mode.value;
+        if (
+          current.entries.selected !== data.entries.selected ||
+          this._selectedNode !== node.id ||
+          target?.deviceId !== node.deviceId ||
+          target?.led?.entityId !== node.led.entityId ||
+          !this._ledWritableModes(target?.led).includes(selected)
+        ) {
+          alert.textContent = t.ledUnavailable;
+          return;
+        }
+        const payload = { device_id: node.deviceId, confirm: true };
+        const scheduled = selected === "scheduled_off";
+        if (scheduled) {
+          if (!LED_TIME.test(from.value) || !LED_TIME.test(until.value)) return;
+          payload.off_from = from.value;
+          payload.off_until = until.value;
+        } else payload.mode = selected;
+        alert.textContent = "";
+        mode.disabled =
+          from.disabled =
+          until.disabled =
+          confirm.disabled =
+          cancel.disabled =
+            true;
+        try {
+          await this._hass.callService(
+            DECO_DOMAIN,
+            scheduled ? LED_SCHEDULE_ACTION : LED_MODE_ACTION,
+            payload,
+          );
+          if (!element.open) return;
+          status.textContent = t.ledWaiting;
+          cancel.textContent = t.close;
+        } catch (error) {
+          if (!element.open) return;
+          const reason = error?.message || error?.error?.message;
+          alert.textContent = reason ? `${t.ledFailed} ${reason}` : t.ledFailed;
+          mode.disabled = confirm.disabled = false;
+          setScheduleFields();
+        } finally {
+          if (element.open) {
+            cancel.disabled = false;
+            (confirm.disabled ? cancel : confirm).focus();
+          }
+        }
+      });
+      this._ledDialog = element;
+      this.shadowRoot.append(element);
+      element.showModal();
     }
     _rebootTargets(regs, entries, nodes) {
       const hass = this._hass;
@@ -2839,7 +3138,13 @@
             ? t.ethernetBackhaul
             : n.connection;
         const id = esc(n.id);
-        return `<button type="button" data-action="node" data-id="${id}" aria-label="${esc(message(t.nodeDetails, { name: n.name }))}" aria-describedby="link-${id} status-${id}" aria-expanded="${current}" class="node ${root ? "root" : ""} ${current ? "selected" : ""} ${n.online === false ? "offline" : ""}" ${position}><span class="cylinder" aria-hidden="true"></span><span class="node-label"><b title="${esc(n.name)}">${esc(n.name)}</b><span id="link-${id}" class="node-type">${esc(type)}${unknownParent && !ethernetBackhaul ? `<span class="node-link-unknown">${t.unknownNodeLink}</span>` : ""}</span></span><span id="status-${id}" class="node-info">${this._statusPill(n.online)}<small>${countLabel(n.clientsCount, t.client, t.clientCount)}</small></span></button>`;
+        const ledLabel =
+          n.led &&
+          { on: t.ledOn, off: t.ledOff, unknown: t.ledUnknown }[n.led.state];
+        const led = ledLabel
+          ? `<span class="node-led" data-state="${n.led.state}" id="led-${id}" title="${esc(ledLabel)}" role="img" aria-label="${esc(ledLabel)}"></span>`
+          : "";
+        return `<button type="button" data-action="node" data-id="${id}" aria-label="${esc(message(t.nodeDetails, { name: n.name }))}" aria-describedby="link-${id} status-${id}${led ? ` led-${id}` : ""}" aria-expanded="${current}" class="node ${root ? "root" : ""} ${current ? "selected" : ""} ${n.online === false ? "offline" : ""}" ${position}><span class="cylinder">${led}</span><span class="node-label"><b title="${esc(n.name)}">${esc(n.name)}</b><span id="link-${id}" class="node-type">${esc(type)}${unknownParent && !ethernetBackhaul ? `<span class="node-link-unknown">${t.unknownNodeLink}</span>` : ""}</span></span><span id="status-${id}" class="node-info">${this._statusPill(n.online)}<small>${countLabel(n.clientsCount, t.client, t.clientCount)}</small></span></button>`;
       };
       const controls = this._rebootControls(
         d.reboot.mesh,
@@ -2942,7 +3247,7 @@
             `<span class="client-chip">${ico("cellphone-link", 14)}${esc(c.name)}</span>`,
         )
         .join("");
-      return `<section class="detail-panel" tabindex="-1" aria-labelledby="deco-detail-name"><div class="section-head"><h3 id="deco-detail-name">${ico("router-wireless", 17)} ${esc(n.name)}</h3><div class="detail-actions">${reboot.button}<button type="button" class="tiny-btn detail-icon" data-action="clear-node" aria-label="${t.detailsClose}">${ico("close", 17)}</button></div></div>${reboot.feedback}<div class="detail-grid">${line(t.status, n.online === true ? t.online : n.online === false ? t.offline : "—")}${line(t.backhaul, n.master ? t.mainDeco : n.connection)}${line("CPU", field(n.cpu, t.percent))}${line(t.memory, field(n.memory, t.percent))}${line(t.backhaulSpeed, field(n.backhaulSpeed, " Mbit/s"))}${line(t.backhaulMax, field(n.backhaulMax, " Mbit/s"))}${line(t.model, n.model || "—")}${line(t.connected, n.clientsCount == null ? "—" : n.clientsCount)}${reservations}</div>${clients ? `<div class="client-chips">${clients}${remaining ? `<button type="button" class="tiny-btn" data-action="toggle-clients" aria-expanded="${this._showAllClients}">${this._showAllClients ? t.fewer : message(t.more, { count: remaining })}</button>` : ""}</div>` : ""}</section>`;
+      return `<section class="detail-panel" tabindex="-1" aria-labelledby="deco-detail-name"><div class="section-head"><h3 id="deco-detail-name">${ico("router-wireless", 17)} ${esc(n.name)}</h3><div class="detail-actions">${reboot.button}<button type="button" class="tiny-btn detail-icon" data-action="clear-node" aria-label="${t.detailsClose}">${ico("close", 17)}</button></div></div>${reboot.feedback}<div class="detail-grid">${line(t.status, n.online === true ? t.online : n.online === false ? t.offline : "—")}${line(t.backhaul, n.master ? t.mainDeco : n.connection)}${line("CPU", field(n.cpu, t.percent))}${line(t.memory, field(n.memory, t.percent))}${line(t.backhaulSpeed, field(n.backhaulSpeed, " Mbit/s"))}${line(t.backhaulMax, field(n.backhaulMax, " Mbit/s"))}${line(t.model, n.model || "—")}${line(t.connected, n.clientsCount == null ? "—" : n.clientsCount)}${reservations}</div>${this._ledDetails(n)}${clients ? `<div class="client-chips">${clients}${remaining ? `<button type="button" class="tiny-btn" data-action="toggle-clients" aria-expanded="${this._showAllClients}">${this._showAllClients ? t.fewer : message(t.more, { count: remaining })}</button>` : ""}</div>` : ""}</section>`;
     }
     _nodesPanel(d) {
       const { t, field } = this._ui;
@@ -4047,6 +4352,7 @@
       const sections = this._sections();
       const section = (id, body) => (sections.includes(id) ? body : "");
       const loaded = d.nodes.length > 0;
+      this._hasLedSchedule = d.nodes.some((node) => node.led?.scheduled);
       if (loaded) this._ensureHistory(d);
       const topInfo = d.entries.multiple
         ? `<div class="notice">${message(t.multipleMeshes, { setting: `<b>${esc(t.meshEntry)}</b>` })}</div>`
@@ -4113,6 +4419,7 @@
           "reboot-menu",
           "reboot-mesh",
           "reboot-node",
+          "edit-led",
         ].includes(activeElement?.dataset.action)
           ? activeElement.dataset.action
           : null;
@@ -4212,6 +4519,13 @@
     .client-control-feedback:empty{display:none}
     .client-control-feedback.action-error{color:#ffad9d}
     .client-rename-dialog{width:min(420px,calc(100% - 32px));padding:20px;color:#eaf6ff;background:#0b2535;border:1px solid #42848e;border-radius:14px}
+    .node-led{position:absolute;left:50%;bottom:4px;width:9px;height:4px;transform:translateX(-50%);border-radius:8px;background:#304b56;box-shadow:inset 0 0 0 1px #08253080}
+    .node-led[data-state="on"]{background:#a0ffe9;box-shadow:0 0 0 1px #096755,0 0 7px 2px #16f7bba1}
+    .node-led[data-state="unknown"]{background:transparent;box-shadow:none;border:1px dashed #3d616e}
+    .led-details{margin-top:11px;padding-top:10px;border-top:1px solid #78cfdc2c;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+    .led-details h4{display:flex;align-items:center;gap:5px;margin:0 0 3px;font-size:12px;color:#dcf6fc}.led-details h4 ha-icon{color:#69e8cb}.led-details span{font-size:11px;color:#b5d5df}.led-details .led-schedule{margin-inline-start:.5em;white-space:nowrap;font-variant-numeric:tabular-nums}
+    .deco-led-dialog select{width:100%;padding:8px;font:inherit;color:inherit;background:#071c2b;border:1px solid #42848e;border-radius:8px}
+    .led-times:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
     .client-rename-dialog::backdrop{background:#06131bbc}
     .client-rename-dialog form{display:grid;gap:10px}
     .client-rename-dialog h3,.client-rename-dialog p{margin:0;overflow-wrap:anywhere}
@@ -4426,8 +4740,8 @@
         CLIENT_REMOVE_RESERVATION_ACTION,
       ].some(
         (action) =>
-          canCallClientAction(this._hass, action) !==
-          canCallClientAction(hass, action),
+          canCallDecoAction(this._hass, action) !==
+          canCallDecoAction(hass, action),
       );
       const languageChanged = hassUi(this._hass) !== hassUi(hass);
       this._hass = hass;
@@ -4526,7 +4840,7 @@
       const canManageDhcp = [
         CLIENT_RESERVE_ACTION,
         CLIENT_REMOVE_RESERVATION_ACTION,
-      ].some((action) => canCallClientAction(this._hass, action));
+      ].some((action) => canCallDecoAction(this._hass, action));
       const dhcpSettings = `<label class="control-setting"><input type="checkbox" name="show_dhcp_reservation_count" ${c.show_dhcp_reservation_count === true ? "checked" : ""}/> ${t.showDhcpCount}</label>${canManageDhcp || c.client_dhcp_reservations === true ? `<label class="control-setting"><input type="checkbox" name="client_dhcp_reservations" ${c.client_dhcp_reservations === true ? "checked" : ""}/> ${t.allowDhcpReserve}</label>` : ""}`;
       const entryOptions = entries
         .map(({ id, name }) => {
@@ -4543,7 +4857,7 @@
           `<option value="${view}" ${c.view === view ? "selected" : ""}>${t[view]}</option>`,
       ).join(
         "",
-      )}</select></label><label>${t.meshEntry}<select name="entry_id"><option value="">${t.firstEntry}</option>${entryOptions}</select></label><label>${t.historyRange}<select name="history_hours">${[1, 6, 24].map((h) => `<option value="${h}" ${Number(c.history_hours || 1) === h ? "selected" : ""}>${historyLength(h, t)}</option>`).join("")}</select></label>${canCallClientAction(this._hass, CLIENT_BLOCK_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_controls" ${c.client_controls === true ? "checked" : ""}/> ${t.allowBlock}</label>` : ""}${canCallClientAction(this._hass, CLIENT_RENAME_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_rename" ${c.client_rename === true ? "checked" : ""}/> ${t.allowRename}</label>` : ""}${meshHealthSetting}${dhcpSettings}<label>${t.editorSections}</label><div class="checks">${Object.entries(
+      )}</select></label><label>${t.meshEntry}<select name="entry_id"><option value="">${t.firstEntry}</option>${entryOptions}</select></label><label>${t.historyRange}<select name="history_hours">${[1, 6, 24].map((h) => `<option value="${h}" ${Number(c.history_hours || 1) === h ? "selected" : ""}>${historyLength(h, t)}</option>`).join("")}</select></label>${canCallDecoAction(this._hass, CLIENT_BLOCK_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_controls" ${c.client_controls === true ? "checked" : ""}/> ${t.allowBlock}</label>` : ""}${canCallDecoAction(this._hass, CLIENT_RENAME_ACTION) ? `<label class="control-setting"><input type="checkbox" name="client_rename" ${c.client_rename === true ? "checked" : ""}/> ${t.allowRename}</label>` : ""}${meshHealthSetting}${dhcpSettings}<label>${t.editorSections}</label><div class="checks">${Object.entries(
         SECTION_KEYS,
       )
         .map(
@@ -4567,5 +4881,5 @@
       },
       preview: true,
     });
-  console.info(`%c ${CARD_NAME} v3.4.0 `, "background:#008a80;color:white;");
+  console.info(`%c ${CARD_NAME} v3.5.0 `, "background:#008a80;color:white;");
 })();
