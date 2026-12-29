@@ -480,3 +480,54 @@ test("draws only unambiguous reported Deco links", async ({ page }) => {
     expect(node.bottom).toBeLessThan(board.bottom);
   }
 });
+
+test("counts 6 GHz clients and displays every reported backhaul band without guessing a link", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/demo/");
+  const mesh = card(page);
+  await expect(mesh.locator(".link-path")).toHaveCount(3);
+  await mesh.evaluate((element) => {
+    const { _hass: hass } = element;
+    const states = { ...hass.states };
+    function update(id, attrs, state = states[id].state) {
+      states[id] = {
+        ...states[id],
+        state,
+        attributes: { ...states[id].attributes, ...attrs },
+      };
+    }
+    update("device_tracker.deco_keuken", {
+      deco_mac: null,
+      deco_device: null,
+      connection_type: ["band5", "band6"],
+    });
+    update("device_tracker.deco_slaapkamer", {
+      connection_type: "band2_4, band5_2, band5_1",
+    });
+    update("device_tracker.client_1", { connection_type: "band6" });
+    update("device_tracker.client_2", { connection_type: ["band6_2"] });
+    update("device_tracker.client_3", { connection_type: "band6" }, "not_home");
+    element.hass = { ...hass, states };
+  });
+  const kitchen = mesh.getByRole("button", { name: "Details van Keuken" });
+  await expect(kitchen).toContainText("5 GHz · 6 GHz");
+  await expect(kitchen).toContainText("Gekoppelde Deco onbekend");
+  await expect(mesh.locator(".link-path")).toHaveCount(2);
+  await expect(
+    mesh.getByRole("button", { name: "Details van Slaapkamer" }),
+  ).toContainText("2,4 GHz · 5 GHz");
+  await expect(
+    mesh.locator(".bands > div").filter({ hasText: /6 GHz/ }).locator("strong"),
+  ).toHaveText("2");
+  await kitchen.click();
+  await expect(mesh.locator(".detail-panel")).toContainText("5 GHz · 6 GHz");
+  await mesh.locator(".diagnostics summary").click();
+  await expect(
+    mesh.locator(".node-table-row").filter({ hasText: "Keuken" }),
+  ).toContainText("5 GHz · 6 GHz");
+  await expect(mesh.locator(".health-strip .metric-wrap strong")).toHaveText(
+    "1 bekabeld · 2 draadloos",
+  );
+});
