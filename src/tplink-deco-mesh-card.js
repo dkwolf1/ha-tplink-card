@@ -1354,7 +1354,8 @@
     const a = Array.isArray(v) ? v[0] : v;
     const s = normalize(a);
     if (["wired", "ethernet", "lan"].includes(s)) return "Ethernet";
-    if (["band5", "5g", "5ghz", "5_ghz", "wifi_5g"].includes(s)) return "5 GHz";
+    if (/^(?:band5(?:_[12])?|5g|5ghz|5_ghz|wifi_5g)$/.test(s)) return "5 GHz";
+    if (/^(?:band6(?:_2)?|6g|6ghz|6_ghz|wifi_6g)$/.test(s)) return "6 GHz";
     if (["band2_4", "2.4g", "2_4ghz", "2.4ghz"].includes(s)) return t.band24;
     if (s === "wireless") return t.wireless;
     return valid(a) ? String(a) : "—";

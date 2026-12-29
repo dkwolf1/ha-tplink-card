@@ -303,6 +303,21 @@ async function tick() {
       );
     }
   }
+  const context = { ...globals, customElements: { get() {}, define() {} } };
+  const modeLabel = vm.runInNewContext(
+    source.replace(
+      "function modeLabel(",
+      "globalThis.modeLabel = modeLabel;\n  function modeLabel(",
+    ) + ";modeLabel",
+    context,
+  );
+  for (const [raw, expected] of [
+    ["band5_1", "5 GHz"],
+    ["band5_2", "5 GHz"],
+    ["band6", "6 GHz"],
+    ["band6_2", "6 GHz"],
+  ])
+    assert.equal(modeLabel(raw, {}), expected, raw);
   console.log(
     "PASS: registry isolation, node health, actual rates, API, WiFi, history, XSS, multi-entry, editor, label refresh, missing readings, manual source",
   );

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Show **6 GHz** instead of the raw `band6` value for clients and nodes connected on the 6 GHz band.
+
 ## 3.5.0
 
 - Show a per-Deco LED indicator in the mesh diagram. The detail panel shows the configured mode, off times and settings inherited from the main Deco. Scheduled indicators use the Home Assistant time zone and support overnight schedules.
