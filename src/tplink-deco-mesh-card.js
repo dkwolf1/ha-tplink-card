@@ -1,5 +1,5 @@
 /*
- * ha-tplink-card v3.5.0
+ * ha-tplink-card v3.5.1-beta.1
  * Home Assistant Lovelace card for compatible tplink_deco integrations.
  * No external dependencies, no direct modem credentials/API calls.
  * MIT License - 2026
@@ -1360,13 +1360,26 @@
     if (s === "wireless") return t.wireless;
     return valid(a) ? String(a) : "—";
   }
+  function backhaulModes(value) {
+    return (Array.isArray(value) ? value : [value]).flatMap((mode) =>
+      typeof mode === "string"
+        ? mode.split(",").map((part) => part.trim())
+        : [mode],
+    );
+  }
+  function backhaulLabel(value, t) {
+    const labels = backhaulModes(value)
+      .filter(valid)
+      .map((mode) => modeLabel(mode, t));
+    return [...new Set(labels)].join(" · ") || "—";
+  }
   function backhaulKind(value) {
-    const modes = (Array.isArray(value) ? value : [value]).map(normalize);
+    const modes = backhaulModes(value).map(normalize);
     const wired = modes.some((mode) =>
       ["wired", "ethernet", "lan"].includes(mode),
     );
     const wireless = modes.some((mode) =>
-      /^(?:wireless|wifi|wi-fi|band2_4|band5(?:_[12])?|band6|2[._]4g(?:hz)?|[56]_?g(?:hz)?|wifi_[56]g)$/.test(
+      /^(?:wireless|wifi|wi-fi|band2_4|band5(?:_[12])?|band6(?:_2)?|2[._]4g(?:hz)?|[56]_?g(?:hz)?|wifi_[56]g)$/.test(
         mode,
       ),
     );
@@ -1941,7 +1954,7 @@
           const onlineEntity = binEntity("online", deviceId);
           const internetState = stateVal(hass, internetEntity),
             onlineState = stateVal(hass, onlineEntity);
-          const connection = modeLabel(a.connection_type, t);
+          const connection = backhaulLabel(a.connection_type, t);
           return {
             id,
             name: label,
@@ -3482,6 +3495,7 @@
       const groups = [
         [t.band24, "wifi"],
         ["5 GHz", "wifi"],
+        ["6 GHz", "wifi"],
         ["Ethernet", "lan"],
       ];
       const counts = new Map(groups.map(([label]) => [label, 0]));
@@ -4882,5 +4896,8 @@
       },
       preview: true,
     });
-  console.info(`%c ${CARD_NAME} v3.5.0 `, "background:#008a80;color:white;");
+  console.info(
+    `%c ${CARD_NAME} v3.5.1-beta.1 `,
+    "background:#008a80;color:white;",
+  );
 })();

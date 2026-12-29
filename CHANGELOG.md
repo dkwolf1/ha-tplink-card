@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 3.5.1-beta.1
 
-- Show **6 GHz** instead of the raw `band6` value for clients and nodes connected on the 6 GHz band.
+- Show **6 GHz** instead of the raw `band6` value for clients and Decos. Thanks to [@ColinSainsbury](https://github.com/ColinSainsbury) for the band label fix in [PR #38](https://github.com/dkwolf1/ha-tplink-card/pull/38).
+- Count connected **6 GHz** clients separately under **Client activity**.
+- Show all reported Deco backhaul bands, including **5 GHz · 6 GHz**, in the mesh diagram and Deco diagnostics. The diagram needs a reported upstream Deco to draw a line. See [issue #34](https://github.com/dkwolf1/ha-tplink-card/issues/34).
 
 ## 3.5.0
 
